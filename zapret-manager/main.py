@@ -25,9 +25,9 @@ class ZapretApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Zapret Manager")
-        self.root.geometry("560x520")
-        self.root.minsize(520, 480)
-        self.root.resizable(False, True)
+        self.root.geometry("400x640")
+        self.root.minsize(400, 640)
+        self.root.resizable(False, False)
 
         # Style
         self.style = ttk.Style()
@@ -47,6 +47,7 @@ class ZapretApp:
         self.yt_mode = tk.StringVar(value="ws-disorder")
 
         # UI build
+        self._setup_theme()
         self._build_ui()
 
         # Refresh strategies and update combo after UI created
@@ -57,6 +58,74 @@ class ZapretApp:
 
         # Initial status fetch
         self._start_status_thread()
+
+    # ------------------------------------------------------------------
+    # Dark VPN-style theme palette
+    # ------------------------------------------------------------------
+    BG      = "#17181d"   # window background
+    CARD    = "#20222a"   # card background
+    CARD_HI = "#2a2d37"   # raised / hover surface
+    FG      = "#e6e8ee"   # main text
+    MUTED   = "#9aa0ad"   # secondary text
+    ACCENT  = "#4f8cff"   # primary action blue
+    GREEN   = "#3ddc84"   # running / ok
+    ORANGE  = "#ffb347"   # pending / warn
+    RED     = "#ff5c5c"   # error / danger
+
+    def _setup_theme(self):
+        s = ttk.Style()
+        try:
+            s.theme_use("clam")
+        except tk.TclError:
+            pass
+
+        self.root.configure(bg=self.BG)
+
+        s.configure(".", background=self.BG, foreground=self.FG,
+                    fieldbackground=self.CARD_HI, borderwidth=0)
+        s.configure("TFrame", background=self.BG)
+        s.configure("TLabel", background=self.BG, foreground=self.FG,
+                    font=("Segoe UI", 10))
+
+        # Flat buttons
+        s.configure("TButton", background=self.CARD_HI, foreground=self.FG,
+                    borderwidth=0, padding=(10, 8), font=("Segoe UI", 9),
+                    focuscolor=self.BG)
+        s.map("TButton",
+              background=[("active", "#343845"), ("disabled", self.CARD)],
+              foreground=[("disabled", self.MUTED)])
+
+        s.configure("Accent.TButton", background=self.ACCENT, foreground="#ffffff")
+        s.map("Accent.TButton",
+              background=[("active", "#6b9eff"), ("disabled", "#3a4a68")],
+              foreground=[("disabled", "#c8d4ea")])
+
+        s.configure("Danger.TButton", background="#3a2530", foreground=self.RED)
+        s.map("Danger.TButton",
+              background=[("active", "#4d2f3e"), ("disabled", self.CARD)],
+              foreground=[("disabled", self.MUTED)])
+
+        # Comboboxes / entries
+        s.configure("TCombobox", fieldbackground=self.CARD_HI, background=self.CARD_HI,
+                    foreground=self.FG, arrowcolor=self.MUTED, borderwidth=0,
+                    padding=6, font=("Segoe UI", 9))
+        s.map("TCombobox",
+              fieldbackground=[("readonly", self.CARD_HI), ("disabled", self.CARD)],
+              foreground=[("readonly", self.FG)])
+
+        # Checkbuttons
+        s.configure("TCheckbutton", background=self.BG, foreground=self.FG,
+                    font=("Segoe UI", 9))
+        s.map("TCheckbutton",
+              background=[("active", self.BG)],
+              indicatorbackground=[("selected", self.ACCENT), ("!selected", self.CARD_HI)])
+
+        # Dark dropdown list for comboboxes
+        self.root.option_add("*TCombobox*Listbox.background", self.CARD_HI)
+        self.root.option_add("*TCombobox*Listbox.foreground", self.FG)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", self.ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        self.root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
     def _get_icon(self):
         """Return a 1x1 transparent PNG as icon to suppress default Tk icon."""
@@ -72,130 +141,159 @@ class ZapretApp:
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
 
-        main = ttk.Frame(self.root, padding=10)
-        main.grid(sticky="nsew")
+        main = tk.Frame(self.root, bg=self.BG)
+        main.grid(sticky="nsew", padx=16, pady=(14, 12))
         main.columnconfigure(0, weight=1)
+        main.rowconfigure(7, weight=1)  # log stretches
 
-        # Header
-        title = ttk.Label(main, text="Zapret Manager v2.0", font=("Segoe UI", 14, "bold"))
-        title.grid(row=0, column=0, pady=(0, 10))
+        # ---------- Header: title + status pill ----------
+        header = tk.Frame(main, bg=self.BG)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        header.columnconfigure(0, weight=1)
 
-        status_frame = ttk.LabelFrame(main, text="Service Status", padding=8)
-        status_frame.grid(row=1, column=0, pady=(0, 10), sticky="ew")
-        status_frame.columnconfigure(1, weight=1)
+        tk.Label(header, text="Zapret Manager", bg=self.BG, fg=self.FG,
+                 font=("Segoe UI", 15, "bold")).grid(row=0, column=0, sticky="w")
 
-        self.label_zapret = ttk.Label(status_frame, text="Status: ...")
-        self.label_zapret.grid(row=0, column=0, sticky="w")
-        self.val_zapret = ttk.Label(status_frame, text="", foreground="gray")
-        self.val_zapret.grid(row=0, column=1, sticky="w")
+        self.pill = tk.Label(header, text=" \u25cf checking\u2026 ", bg=self.CARD_HI,
+                             fg=self.MUTED, font=("Segoe UI", 9), padx=8, pady=3)
+        self.pill.grid(row=0, column=1, sticky="e")
 
-        self.label_windivert = ttk.Label(status_frame, text="WinDivert: ...")
-        self.label_windivert.grid(row=1, column=0, sticky="w")
-        self.val_windivert = ttk.Label(status_frame, text="", foreground="gray")
-        self.val_windivert.grid(row=1, column=1, sticky="w")
+        # ---------- Status card ----------
+        status_card = tk.Frame(main, bg=self.CARD)
+        status_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        status_card.columnconfigure(1, weight=1)
 
-        self.label_strategy = ttk.Label(status_frame, text="Strategy: ...")
-        self.label_strategy.grid(row=2, column=0, sticky="w")
-        self.val_strategy = ttk.Label(status_frame, text="", foreground="gray")
-        self.val_strategy.grid(row=2, column=1, sticky="w")
+        def _srow(r, label):
+            tk.Label(status_card, text=label, bg=self.CARD, fg=self.MUTED,
+                     font=("Segoe UI", 9)).grid(row=r, column=0, sticky="w",
+                                                padx=(12, 8), pady=4)
 
-        # Action buttons row
-        actions = ttk.Frame(main)
-        actions.grid(row=2, column=0, pady=(0, 10), sticky="ew")
-        actions.columnconfigure((0, 1), weight=1)
+        def _sval(r):
+            v = tk.Label(status_card, text="\u2026", bg=self.CARD, fg=self.MUTED,
+                         font=("Segoe UI", 9, "bold"))
+            v.grid(row=r, column=1, sticky="e", padx=(8, 12), pady=4)
+            return v
 
-        self.btn_refresh = ttk.Button(actions, text="Refresh Status", command=self._on_refresh)
-        self.btn_refresh.grid(row=0, column=0, padx=(0, 5))
+        _srow(0, "Service")
+        self.val_zapret = _sval(0)
+        _srow(1, "WinDivert")
+        self.val_windivert = _sval(1)
+        _srow(2, "Strategy")
+        self.val_strategy = _sval(2)
 
-        self.btn_remove = ttk.Button(actions, text="Remove Services", command=self._on_remove_services)
-        self.btn_remove.grid(row=0, column=1, padx=(5, 0))
+        # ---------- Strategy selector card ----------
+        strat_card = tk.Frame(main, bg=self.CARD)
+        strat_card.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        strat_card.columnconfigure(0, weight=1)
 
-        # Configuration section
-        config_frame = ttk.LabelFrame(main, text="Configuration", padding=8)
-        config_frame.grid(row=3, column=0, pady=(0, 10), sticky="ew")
-        config_frame.columnconfigure(1, weight=1)
-
-        # Strategy
-        ttk.Label(config_frame, text="Strategy:").grid(row=0, column=0, sticky="w", pady=(0, 4))
-        self.combo_strategies = ttk.Combobox(config_frame, textvariable=self.selected_strategy, values=self.strategies, state="readonly")
-        self.combo_strategies.grid(row=0, column=1, sticky="ew", pady=(0, 8))
+        tk.Label(strat_card, text="Strategy", bg=self.CARD, fg=self.MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
+                                            padx=12, pady=(8, 2))
+        self.combo_strategies = ttk.Combobox(strat_card, textvariable=self.selected_strategy,
+                                             values=self.strategies, state="readonly")
+        self.combo_strategies.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
         self.combo_strategies.bind("<<ComboboxSelected>>", lambda e: self._maybe_install())
 
-        # Game Filter
-        self.chk_game_enabled = tk.BooleanVar()
-        self.chk_game = ttk.Checkbutton(config_frame, text="Game Filter", variable=self.chk_game_enabled)
-        self.chk_game.grid(row=1, column=0, sticky="w", pady=(0, 4))
+        # ---------- Settings card ----------
+        cfg_card = tk.Frame(main, bg=self.CARD)
+        cfg_card.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        cfg_card.columnconfigure(1, weight=1)
+
+        self.chk_game = ttk.Checkbutton(cfg_card, text="Game Filter",
+                                        variable=self.chk_game_enabled,
+                                        style="Dark.TCheckbutton")
+        self.chk_game.grid(row=0, column=0, sticky="w", padx=(12, 8), pady=(8, 4))
         self.game_mode = tk.StringVar(value="all")
         self.entry_game_tcp = tk.StringVar(value="1024-65535")
         self.entry_game_udp = tk.StringVar(value="1024-65535")
-        self.chk_game.bind("<Button-1>", self._on_game_check_toggle)
 
-        # YouTube WS
-        ttk.Label(config_frame, text="YouTube WS:").grid(row=2, column=0, sticky="w", pady=(0, 4))
+        tk.Label(cfg_card, text="YouTube WS", bg=self.CARD, fg=self.MUTED,
+                 font=("Segoe UI", 9)).grid(row=1, column=0, sticky="w",
+                                            padx=(12, 8), pady=4)
         self.yt_mode = tk.StringVar(value="ws-disorder")
-        yt_combo = ttk.Combobox(config_frame, textvariable=self.yt_mode, values=["disabled", "ws-fake", "ws-disorder", "ws-disorder2"], state="readonly", width=17)
-        yt_combo.grid(row=2, column=1, sticky="w", pady=(0, 4))
+        yt_combo = ttk.Combobox(cfg_card, textvariable=self.yt_mode,
+                                values=["disabled", "ws-fake", "ws-disorder", "ws-disorder2"],
+                                state="readonly", width=17)
+        yt_combo.grid(row=1, column=1, sticky="e", padx=(8, 12), pady=4)
 
-        # Check updates
-        self.chk_updates = tk.BooleanVar()
-        self.chk_updates_check = ttk.Checkbutton(config_frame, text="Auto-Update Check", variable=self.chk_updates)
-        self.chk_updates_check.grid(row=3, column=0, sticky="w", pady=(0, 4))
+        self.chk_updates_check = ttk.Checkbutton(cfg_card, text="Auto-Update Check",
+                                                 variable=self.chk_updates,
+                                                 style="Dark.TCheckbutton")
+        self.chk_updates_check.grid(row=2, column=0, sticky="w", padx=(12, 8), pady=(4, 8))
 
-        # Service buttons
-        service_frame = ttk.Frame(main)
-        service_frame.grid(row=4, column=0, pady=(0, 10), sticky="ew")
-        service_frame.columnconfigure(0, weight=1)
+        # ---------- Primary actions ----------
+        act = tk.Frame(main, bg=self.BG)
+        act.grid(row=4, column=0, sticky="ew", pady=(0, 6))
+        act.columnconfigure((0, 1), weight=1)
 
-        self.btn_install = ttk.Button(service_frame, text="Install/Reinstall Service", command=self._on_install)
-        self.btn_install.grid(row=0, column=0, padx=(0, 5))
+        self.btn_install = ttk.Button(act, text="Install Service",
+                                      style="Accent.TButton", command=self._on_install)
+        self.btn_install.grid(row=0, column=0, columnspan=2, sticky="ew", ipady=4,
+                              padx=(0, 5))
 
-        self.btn_ipset = ttk.Button(service_frame, text="Toggle IPSet", command=self._on_ipset_toggle)
-        self.btn_ipset.grid(row=0, column=1, padx=5)
+        self.btn_remove = ttk.Button(act, text="Remove Services",
+                                     style="Danger.TButton", command=self._on_remove_services)
+        self.btn_remove.grid(row=1, column=0, sticky="ew", padx=(0, 5), pady=(6, 0))
 
-        # Update section
-        update_frame = ttk.LabelFrame(main, text="Updates", padding=8)
-        update_frame.grid(row=5, column=0, pady=(0, 10), sticky="ew")
-        update_frame.columnconfigure(0, weight=1)
+        self.btn_ipset = ttk.Button(act, text="Toggle IPSet",
+                                    command=self._on_ipset_toggle)
+        self.btn_ipset.grid(row=1, column=1, sticky="ew", padx=(5, 0), pady=(6, 0))
 
-        self.btn_update_ipset = ttk.Button(update_frame, text="Update IPSet", command=lambda: threading.Thread(target=self._on_update_ipset, daemon=True).start())
-        self.btn_update_ipset.grid(row=0, column=0, padx=(0, 5), sticky="ew")
+        # ---------- Updates row ----------
+        upd = tk.Frame(main, bg=self.BG)
+        upd.grid(row=5, column=0, sticky="ew", pady=(0, 6))
+        upd.columnconfigure((0, 1, 2), weight=1)
 
-        self.btn_update_hosts = ttk.Button(update_frame, text="Update Hosts", command=self._on_update_hosts)
-        self.btn_update_hosts.grid(row=0, column=1, padx=(0, 5), sticky="ew")
+        self.btn_update_ipset = ttk.Button(upd, text="IPSet",
+                                           command=lambda: threading.Thread(target=self._on_update_ipset, daemon=True).start())
+        self.btn_update_ipset.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
-        self.btn_check_ver = ttk.Button(update_frame, text="Check for Updates", command=lambda: threading.Thread(target=self._on_check_version, daemon=True).start())
-        self.btn_check_ver.grid(row=0, column=2, sticky="ew")
+        self.btn_update_hosts = ttk.Button(upd, text="Hosts",
+                                           command=self._on_update_hosts)
+        self.btn_update_hosts.grid(row=0, column=1, sticky="ew", padx=4)
 
-        # Tools section
-        tools_frame = ttk.LabelFrame(main, text="Tools", padding=8)
-        tools_frame.grid(row=6, column=0, pady=(0, 10), sticky="ew")
-        tools_frame.columnconfigure((0, 1), weight=1)
+        self.btn_check_ver = ttk.Button(upd, text="Version",
+                                        command=lambda: threading.Thread(target=self._on_check_version, daemon=True).start())
+        self.btn_check_ver.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
-        self.btn_diag = ttk.Button(tools_frame, text="Diagnostics", command=self._on_diagnostics)
-        self.btn_diag.grid(row=0, column=0, padx=(0, 5), sticky="ew")
+        # ---------- Tools row ----------
+        tools = tk.Frame(main, bg=self.BG)
+        tools.grid(row=6, column=0, sticky="ew", pady=(0, 10))
+        tools.columnconfigure((0, 1, 2, 3), weight=1)
 
-        self.btn_tests = ttk.Button(tools_frame, text="Run Tests", command=lambda: threading.Thread(target=self._on_run_tests, daemon=True).start())
-        self.btn_tests.grid(row=0, column=1, padx=(0, 5), sticky="ew")
+        self.btn_diag = ttk.Button(tools, text="Diag", command=self._on_diagnostics)
+        self.btn_diag.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
-        self.btn_clear_discord = ttk.Button(tools_frame, text="Clear Discord Cache", command=lambda: threading.Thread(target=self._on_clear_discord, daemon=True).start())
-        self.btn_clear_discord.grid(row=1, column=0, padx=(0, 5), pady=(5, 0), sticky="ew")
+        self.btn_tests = ttk.Button(tools, text="Tests",
+                                    command=lambda: threading.Thread(target=self._on_run_tests, daemon=True).start())
+        self.btn_tests.grid(row=0, column=1, sticky="ew", padx=4)
 
-        self.btn_replace_fakes = ttk.Button(tools_frame, text="Replace Active Fakes", command=self._on_replace_fakes)
-        self.btn_replace_fakes.grid(row=1, column=1, padx=(0, 5), pady=(5, 0), sticky="ew")
+        self.btn_clear_discord = ttk.Button(tools, text="Discord",
+                                            command=lambda: threading.Thread(target=self._on_clear_discord, daemon=True).start())
+        self.btn_clear_discord.grid(row=0, column=2, sticky="ew", padx=4)
 
-        # Log area
-        log_frame = ttk.LabelFrame(main, text="Log", padding=5)
-        log_frame.grid(row=7, column=0, pady=(0, 0), sticky="nsew")
-        log_frame.rowconfigure(0, weight=1)
-        log_frame.columnconfigure(0, weight=1)
+        self.btn_replace_fakes = ttk.Button(tools, text="Fakes",
+                                            command=self._on_replace_fakes)
+        self.btn_replace_fakes.grid(row=0, column=3, sticky="ew", padx=(4, 0))
 
-        self.log_text = scrolledtext.ScrolledText(log_frame, height=6, wrap="word", state="disabled")
-        self.log_text.grid(row=0, column=0, sticky="nsew")
+        # ---------- Log card (stretches) ----------
+        log_card = tk.Frame(main, bg=self.CARD)
+        log_card.grid(row=7, column=0, sticky="nsew")
+        log_card.rowconfigure(1, weight=1)
+        log_card.columnconfigure(0, weight=1)
 
-        # Footer
-        footer = ttk.Frame(main)
-        footer.grid(row=8, column=0, pady=(10, 0))
-        ttk.Button(footer, text="Exit", command=self.root.quit).pack()
+        tk.Label(log_card, text="Log", bg=self.CARD, fg=self.MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
+                                            padx=12, pady=(8, 2))
+
+        self.log_text = scrolledtext.ScrolledText(
+            log_card, wrap="word", state="disabled",
+            bg=self.CARD_HI, fg=self.MUTED, insertbackground=self.FG,
+            font=("Consolas", 9), relief="flat", padx=8, pady=6,
+            highlightthickness=0)
+        self.log_text.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
+        self.log_text.tag_config("ok", foreground=self.GREEN)
+        self.log_text.tag_config("err", foreground=self.RED)
 
     # --------------------------------------------------------------------------
     # Logic
@@ -231,15 +329,23 @@ class ZapretApp:
         status = backend.get_service_status()
         state = status["zapret"]
         state_text = state.replace("_PENDING", "").replace("_", " ")
-        color = "green" if state == "RUNNING" else ("orange" if "PENDING" in state else "gray")
+        color = self.GREEN if state == "RUNNING" else (self.ORANGE if "PENDING" in state else self.MUTED)
         self.val_zapret.config(text=state_text, foreground=color)
 
         wd = status["windivert"]
         wd_text = wd.replace("_PENDING", "").replace("_", " ")
-        wd_color = "green" if wd == "RUNNING" else ("orange" if "PENDING" in wd else "gray")
+        wd_color = self.GREEN if wd == "RUNNING" else (self.ORANGE if "PENDING" in wd else self.MUTED)
         self.val_windivert.config(text=wd_text, foreground=wd_color)
 
-        self.val_strategy.config(text=status["strategy"] or "not set", foreground="black")
+        self.val_strategy.config(text=status["strategy"] or "not set", foreground=self.FG)
+
+        # Header status pill
+        if state == "RUNNING":
+            self.pill.config(text=" \u25cf running ", fg="#0f2a1c", bg=self.GREEN)
+        elif "PENDING" in state:
+            self.pill.config(text=" \u25cf pending ", fg="#33240e", bg=self.ORANGE)
+        else:
+            self.pill.config(text=" \u25cf stopped ", fg=self.MUTED, bg=self.CARD_HI)
 
         # Update config UI to match current state
         gf = backend.get_game_filter(self.zapret_dir)
@@ -276,7 +382,7 @@ class ZapretApp:
             else:
                 self._log_err("Installation failed. Check log above.")
         finally:
-            self.btn_install.config(state="normal", text="Install/Reinstall Service")
+            self.btn_install.config(state="normal", text="Install Service")
             self._update_status_ui()
 
     def _maybe_install(self):
@@ -323,7 +429,7 @@ class ZapretApp:
             else:
                 self._log_err(result["output"])
         finally:
-            self.btn_update_ipset.config(state="normal", text="Update IPSet")
+            self.btn_update_ipset.config(state="normal", text="IPSet")
             self._update_status_ui()
 
     def _on_update_hosts(self):
@@ -342,7 +448,7 @@ class ZapretApp:
                 subprocess.run(["notepad.exe", result["hosts_path"]], check=False)
                 subprocess.run(["explorer.exe", "/select,", result["hosts_path"]], check=False)
         finally:
-            self.btn_update_hosts.config(state="normal", text="Update Hosts")
+            self.btn_update_hosts.config(state="normal", text="Hosts")
             self._update_status_ui()
 
     def _on_check_version(self):
@@ -364,7 +470,7 @@ class ZapretApp:
                     import webbrowser
                     webbrowser.open(result["download_url"])
         finally:
-            self.btn_check_ver.config(state="normal", text="Check for Updates")
+            self.btn_check_ver.config(state="normal", text="Version")
             self._update_status_ui()
 
     def _on_diagnostics(self):
