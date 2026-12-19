@@ -1,0 +1,11 @@
+# Zapret Manager requirements
+# Python 3.8+ with tkinter (bundled with standard Python)
+
+# No external dependencies required
+# Uses only Python standard library:
+# - tkinter (GUI)
+# - subprocess (run system commands)
+# - os/pathlib (file operations)
+# - threading (async tasks)
+# - hashlib (hash computation)
+# - re (regex for parsing)

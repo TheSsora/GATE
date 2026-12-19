@@ -1,0 +1,927 @@
+"""
+Zapret Manager – backend logic.
+Replicates all interactive actions from service.bat without launching it.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import hashlib
+import winreg
+from pathlib import Path
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+
+def get_zapret_dir() -> Path:
+    """Return absolute path to zapret-discord-youtube folder."""
+    here = Path(__file__).parent          # zapret-manager/
+    target = here.parent / "zapret-discord-youtube"
+    return target.resolve()
+
+
+def _bin(zapret_dir: Path) -> Path:
+    return zapret_dir / "bin"
+
+
+def _lists(zapret_dir: Path) -> Path:
+    return zapret_dir / "lists"
+
+
+def _utils(zapret_dir: Path) -> Path:
+    return zapret_dir / "utils"
+
+
+def _lua(zapret_dir: Path) -> Path:
+    return zapret_dir / "lua"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _run(cmd: list[str], *, capture=True, timeout=30) -> subprocess.CompletedProcess:
+    """Run a command and return CompletedProcess. Never raises on non-zero exit."""
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=capture,
+            text=True,
+            timeout=timeout,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        return result
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, -1, "", "Timeout")
+    except Exception as exc:
+        return subprocess.CompletedProcess(cmd, -2, "", str(exc))
+
+
+def _sc_query(service: str) -> str | None:
+    """Return STATE string for a Windows service, or None if not found."""
+    r = _run(["sc", "query", service])
+    if r.returncode != 0:
+        return None
+    m = re.search(r"STATE\s*:\s*\d+\s+(\w+)", r.stdout)
+    return m.group(1) if m else None
+
+
+def _service_exists(name: str) -> bool:
+    r = _run(["sc", "query", name])
+    return r.returncode == 0
+
+
+def _run_ps(script: str, timeout=30) -> subprocess.CompletedProcess:
+    return _run(
+        ["powershell", "-NoProfile", "-Command", script],
+        timeout=timeout,
+    )
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().upper()
+
+
+# ---------------------------------------------------------------------------
+# Status helpers
+# ---------------------------------------------------------------------------
+
+LOCAL_VERSION = "2.0.0"
+
+
+def get_current_strategy() -> str:
+    """Read the installed strategy name from the registry."""
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"System\CurrentControlSet\Services\zapret",
+        ) as k:
+            val, _ = winreg.QueryValueEx(k, "zapret-discord-youtube")
+            return val
+    except OSError:
+        return ""
+
+
+def get_service_status() -> dict:
+    """Return a dict with status of zapret, WinDivert, winws2 process."""
+    zapret = _sc_query("zapret") or "NOT_INSTALLED"
+    windivert = _sc_query("WinDivert") or "NOT_INSTALLED"
+    r = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
+    winws2_running = "winws2.exe" in r.stdout.lower()
+    return {
+        "zapret": zapret,
+        "windivert": windivert,
+        "winws2_running": winws2_running,
+        "strategy": get_current_strategy(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# TCP timestamps
+# ---------------------------------------------------------------------------
+
+def tcp_timestamps_enabled() -> bool:
+    r = _run(["netsh", "interface", "tcp", "show", "global"])
+    text = r.stdout.lower()
+    if "timestamps" not in text:
+        return False
+    for line in r.stdout.splitlines():
+        if "timestamps" in line.lower() and "enabled" in line.lower():
+            return True
+    return False
+
+
+def enable_tcp_timestamps() -> bool:
+    r = _run(["netsh", "interface", "tcp", "set", "global", "timestamps=enabled"])
+    return r.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# User lists init
+# ---------------------------------------------------------------------------
+
+def ensure_user_lists(zapret_dir: Path) -> None:
+    lists = _lists(zapret_dir)
+    p = lists / "ipset-exclude-user.txt"
+    if not p.exists():
+        p.write_text("203.0.113.113/32\n", encoding="utf-8")
+
+    p = lists / "list-general-user.txt"
+    if not p.exists():
+        p.write_text("# Never leave this file empty\ndomain.example.abc\n", encoding="utf-8")
+
+    p = lists / "list-exclude-user.txt"
+    if not p.exists():
+        p.write_text("domain.example.abc\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Strategy (BAT) listing
+# ---------------------------------------------------------------------------
+
+def list_strategies(zapret_dir: Path) -> list[str]:
+    """Return sorted list of .bat files (excluding service*.bat)."""
+    bats = [
+        f.name for f in zapret_dir.iterdir()
+        if f.is_file()
+        and f.suffix.lower() == ".bat"
+        and not f.name.lower().startswith("service")
+    ]
+    # Natural sort: pad numbers
+    def nat_key(s):
+        return [int(c) if c.isdigit() else c for c in re.split(r"(\d+)", s)]
+
+    return sorted(bats, key=nat_key)
+
+
+# ---------------------------------------------------------------------------
+# Game filter
+# ---------------------------------------------------------------------------
+
+def _game_flag_file(zapret_dir: Path) -> Path:
+    return _utils(zapret_dir) / "game_filter.enabled"
+
+
+def _validate_port_range(s: str) -> bool:
+    s = s.strip()
+    if not s:
+        return False
+    for part in s.split(","):
+        part = part.strip()
+        m = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", part)
+        if not m:
+            return False
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        if a > 65535 or b > 65535 or a > b:
+            return False
+    return True
+
+
+def get_game_filter(zapret_dir: Path) -> dict:
+    flag = _game_flag_file(zapret_dir)
+    result = {
+        "mode": "disabled",
+        "tcp_range": "1024-65535",
+        "udp_range": "1024-65535",
+    }
+    if not flag.exists():
+        return result
+    for line in flag.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if "=" not in line:
+            # bare key
+            if line.lower() == "all":
+                result["mode"] = "all"
+            elif line.lower() == "tcp":
+                result["mode"] = "tcp"
+            elif line.lower() == "udp":
+                result["mode"] = "udp"
+            continue
+        k, _, v = line.partition("=")
+        k, v = k.strip().lower(), v.strip()
+        if k == "mode":
+            result["mode"] = v
+        elif k == "tcp" and v and _validate_port_range(v):
+            result["tcp_range"] = v
+        elif k == "udp" and v and _validate_port_range(v):
+            result["udp_range"] = v
+    return result
+
+
+def save_game_filter(zapret_dir: Path, mode: str, tcp_range: str, udp_range: str) -> None:
+    flag = _game_flag_file(zapret_dir)
+    if mode == "disabled":
+        flag.unlink(missing_ok=True)
+        return
+    flag.write_text(
+        f"mode={mode}\ntcp={tcp_range}\nudp={udp_range}\n",
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# YouTube WS
+# ---------------------------------------------------------------------------
+
+YOUTUBE_WS_MODES = ["disabled", "ws-fake", "ws-disorder", "ws-disorder2"]
+
+
+def _youtube_ws_file(zapret_dir: Path) -> Path:
+    return _utils(zapret_dir) / "youtube_ws.enabled"
+
+
+def get_youtube_ws_mode(zapret_dir: Path) -> str:
+    f = _youtube_ws_file(zapret_dir)
+    if not f.exists():
+        return "ws-disorder"
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.fullmatch(r"mode=([a-zA-Z][a-zA-Z0-9-]*)", line.strip())
+        if m:
+            return m.group(1)
+    return "ws-disorder"
+
+
+def save_youtube_ws_mode(zapret_dir: Path, mode: str) -> None:
+    f = _youtube_ws_file(zapret_dir)
+    f.write_text(f"mode={mode}\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Check-updates switch
+# ---------------------------------------------------------------------------
+
+def _check_updates_flag(zapret_dir: Path) -> Path:
+    return _utils(zapret_dir) / "check_updates.enabled"
+
+
+def get_check_updates(zapret_dir: Path) -> bool:
+    return _check_updates_flag(zapret_dir).exists()
+
+
+def set_check_updates(zapret_dir: Path, enabled: bool) -> None:
+    flag = _check_updates_flag(zapret_dir)
+    if enabled:
+        flag.write_text("ENABLED\n", encoding="utf-8")
+    else:
+        flag.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# IPSet filter status
+# ---------------------------------------------------------------------------
+
+def get_ipset_status(zapret_dir: Path) -> str:
+    """Returns 'loaded', 'none', or 'any'."""
+    f = _lists(zapret_dir) / "ipset-all.txt"
+    try:
+        text = f.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return "any"
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if not lines:
+        return "any"
+    if lines == ["203.0.113.113/32"]:
+        return "none"
+    return "loaded"
+
+
+def toggle_ipset(zapret_dir: Path) -> str:
+    """Cycle loaded→none→any→loaded. Returns new status."""
+    lists = _lists(zapret_dir)
+    list_file = lists / "ipset-all.txt"
+    backup = lists / "ipset-all.txt.backup"
+    status = get_ipset_status(zapret_dir)
+
+    if status == "loaded":
+        # → none: backup and write placeholder
+        if backup.exists():
+            backup.unlink()
+        list_file.rename(backup)
+        list_file.write_text("203.0.113.113/32\n", encoding="utf-8")
+    elif status == "none":
+        # → any: empty file
+        list_file.write_text("", encoding="utf-8")
+    else:
+        # any → loaded: restore backup
+        if backup.exists():
+            list_file.unlink(missing_ok=True)
+            backup.rename(list_file)
+        else:
+            return "any"  # no backup, stay as-is
+
+    return get_ipset_status(zapret_dir)
+
+
+# ---------------------------------------------------------------------------
+# Service install / remove
+# ---------------------------------------------------------------------------
+
+def _resolve_bat_args(zapret_dir: Path, bat_name: str, game_filter: dict, yt_mode: str) -> str | None:
+    """
+    Parse a strategy .bat and extract the winws2.exe arguments.
+    Returns the final --chdir ... string, or None on failure.
+    """
+    bat_path = zapret_dir / bat_name
+    try:
+        lines = bat_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except Exception:
+        return None
+
+    # Build GameFilter substitution values (mirrors game_switch_status logic)
+    gf = game_filter
+    mode = gf["mode"]
+    tcp_range = gf["tcp_range"]
+    udp_range = gf["udp_range"]
+
+    if mode == "all":
+        game_filter_val = tcp_range
+        game_filter_tcp = tcp_range
+        game_filter_udp = udp_range
+    elif mode == "tcp":
+        game_filter_val = tcp_range
+        game_filter_tcp = tcp_range
+        game_filter_udp = "12"
+    elif mode == "udp":
+        game_filter_val = udp_range
+        game_filter_tcp = "12"
+        game_filter_udp = udp_range
+    else:
+        game_filter_val = "12"
+        game_filter_tcp = "12"
+        game_filter_udp = "12"
+
+    # YouTube WS substitution: build YoutubeWSOptions / YoutubeWSProfile strings
+    yt_map = _youtube_ws_subst(zapret_dir, yt_mode)
+
+    args = "--chdir"
+    capture = False
+    for raw in lines:
+        line = raw.rstrip()
+        if not capture:
+            if re.search(r"(?i)start\b.*winws2\.exe", line):
+                # strip everything up to and including "winws2.exe"
+                tail = re.split(r'(?i)winws2\.exe"?', line, maxsplit=1)
+                if len(tail) < 2:
+                    continue
+                line = tail[1]
+                capture = True
+            else:
+                continue
+
+        if capture:
+            continued = line.endswith("^")
+            if continued:
+                line = line[:-1]
+            line = line.strip()
+
+            # Variable substitution
+            line = line.replace("%BIN%", ".\\")
+            line = line.replace("%LISTS%", "..\\lists\\")
+            line = line.replace("%LUA%", "..\\lua\\")
+            line = line.replace("%GameFilter%", game_filter_val)
+            line = line.replace("%GameFilterTCP%", game_filter_tcp)
+            line = line.replace("%GameFilterUDP%", game_filter_udp)
+            line = line.replace("%YoutubeWSOptions%", yt_map.get("options", ""))
+            line = line.replace("%YoutubeWSProfile%", yt_map.get("profile", ""))
+
+            if line:
+                args += " " + line
+
+            if not continued:
+                break
+
+    # Escape quotes for sc create binPath
+    args = args.replace('"', '\\"')
+    return args if capture else None
+
+
+def _youtube_ws_subst(zapret_dir: Path, mode: str) -> dict:
+    """
+    Returns {'options': ..., 'profile': ...} for the given YouTube WS mode.
+    Mirrors youtube_ws_status logic from service.bat.
+    """
+    if mode == "disabled":
+        return {"options": "", "profile": ""}
+
+    _actions_map = {
+        "ws-fake": '--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero',
+        "ws-disorder": '--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero',
+        "ws-disorder2": '--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero',
+    }
+    _extra_map = {
+        "ws-fake": '--blob=gz:0x00000000',
+        "ws-disorder": '',
+        "ws-disorder2": '',
+    }
+
+    actions = _actions_map.get(mode, "")
+    extra = _extra_map.get(mode, "")
+
+    lua = str(zapret_dir / "lua")
+    options = (
+        f'--wf-tcp-empty=1 --ipcache-hostname=1 '
+        f'--lua-init=@"..\\lua\\wssize-compensate.lua" --lua-init=@"..\\lua\\wssize-retry.lua"'
+    )
+    if extra:
+        options += f" {extra}"
+
+    profile = (
+        f'--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com '
+        f'--payload=all --in-range=-s1 --lua-desync=wssize_first_retry '
+        f'--lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 '
+        f'--payload=tls_client_hello {actions} --new'
+    )
+    return {"options": options, "profile": profile}
+
+
+def install_service(zapret_dir: Path, bat_name: str) -> dict[str, str]:
+    """
+    Install (or reinstall) the zapret service using the chosen .bat strategy.
+    Returns {'ok': bool, 'output': str}.
+    """
+    game_filter = get_game_filter(zapret_dir)
+    yt_mode = get_youtube_ws_mode(zapret_dir)
+
+    parsed_args = _resolve_bat_args(zapret_dir, bat_name, game_filter, yt_mode)
+    if parsed_args is None:
+        return {"ok": False, "output": f"Could not parse winws2 command from {bat_name}"}
+
+    bin_path = str(_bin(zapret_dir)) + "\\"
+    exe_path = str(_bin(zapret_dir) / "winws2.exe")
+
+    # Enable TCP timestamps
+    enable_tcp_timestamps()
+
+    out_lines = []
+
+    # Stop and delete existing service
+    _run(["net", "stop", "zapret"])
+    _run(["sc", "delete", "zapret"])
+
+    # Create service
+    bin_path_arg = f'"{exe_path}" {parsed_args}'
+    r = _run([
+        "sc", "create", "zapret",
+        "binPath=", bin_path_arg,
+        "DisplayName=", "zapret",
+        "start=", "auto",
+    ])
+    out_lines.append(r.stdout or r.stderr or "")
+
+    # Description
+    _run(["sc", "description", "zapret", "Zapret DPI bypass software"])
+
+    # Start
+    r2 = _run(["sc", "start", "zapret"])
+    out_lines.append(r2.stdout or r2.stderr or "")
+
+    # Registry tag
+    stem = Path(bat_name).stem
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"System\CurrentControlSet\Services\zapret",
+            access=winreg.KEY_SET_VALUE,
+        ) as k:
+            winreg.SetValueEx(k, "zapret-discord-youtube", 0, winreg.REG_SZ, stem)
+    except OSError as e:
+        out_lines.append(f"Registry write failed: {e}")
+
+    success = r.returncode == 0
+    return {"ok": success, "output": "\n".join(out_lines)}
+
+
+def remove_services() -> dict[str, str]:
+    """Stop and remove zapret + WinDivert services, kill winws2.exe."""
+    out_lines = []
+
+    if _service_exists("zapret"):
+        r = _run(["net", "stop", "zapret"])
+        out_lines.append(r.stdout)
+        r = _run(["sc", "delete", "zapret"])
+        out_lines.append(r.stdout)
+    else:
+        out_lines.append('Service "zapret" is not installed.')
+
+    # Kill winws processes
+    r = _run(["tasklist"])
+    if "winws" in r.stdout.lower():
+        _run(["taskkill", "/IM", "winws.exe", "/IM", "winws2.exe", "/F"])
+        out_lines.append("Killed winws2.exe")
+
+    # WinDivert
+    if _service_exists("WinDivert"):
+        _run(["net", "stop", "WinDivert"])
+        r = _run(["sc", "delete", "WinDivert"])
+        out_lines.append(r.stdout)
+
+    _run(["net", "stop", "WinDivert14"])
+    _run(["sc", "delete", "WinDivert14"])
+
+    return {"ok": True, "output": "\n".join(out_lines)}
+
+
+# ---------------------------------------------------------------------------
+# IPSet update
+# ---------------------------------------------------------------------------
+
+def update_ipset(zapret_dir: Path, progress_cb=None) -> dict[str, str]:
+    url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt"
+    out = str(_lists(zapret_dir) / "ipset-all.txt")
+
+    if progress_cb:
+        progress_cb("Downloading ipset-all.txt…")
+
+    # Try curl first
+    curl = shutil.which("curl")
+    if curl:
+        r = _run([curl, "--ssl-revoke-best-effort", "-L", "-f", "-o", out, url], timeout=60)
+        if r.returncode == 0:
+            return {"ok": True, "output": "IPSet updated successfully."}
+
+    # Fallback: PowerShell
+    ps = (
+        f"$res = Invoke-WebRequest -Uri '{url}' -TimeoutSec 30 -UseBasicParsing; "
+        f"if ($res.StatusCode -eq 200) {{ $res.Content | Out-File -FilePath '{out}' -Encoding UTF8 }} else {{ exit 1 }}"
+    )
+    r = _run_ps(ps, timeout=60)
+    if r.returncode == 0:
+        return {"ok": True, "output": "IPSet updated successfully."}
+    return {"ok": False, "output": r.stderr or "Download failed."}
+
+
+# ---------------------------------------------------------------------------
+# Hosts update
+# ---------------------------------------------------------------------------
+
+def update_hosts(zapret_dir: Path, progress_cb=None) -> dict:
+    """
+    Returns {'ok': bool, 'needs_update': bool, 'temp_file': str, 'output': str}.
+    When needs_update=True the caller should open notepad + explorer.
+    """
+    url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts"
+    import tempfile, random
+    cache_buster = str(random.randint(100000, 999999))
+    req_url = f"{url}?t={cache_buster}"
+
+    temp_file = os.path.join(tempfile.gettempdir(), "zapret_hosts.txt")
+    if progress_cb:
+        progress_cb("Downloading hosts file…")
+
+    curl = shutil.which("curl")
+    if curl:
+        r = _run([curl, "-L", "-s", "-f", "-o", temp_file, req_url], timeout=30)
+    else:
+        ps = (
+            f"$res = Invoke-WebRequest -Uri '{req_url}' -TimeoutSec 10 -UseBasicParsing; "
+            f"if ($res.StatusCode -eq 200) {{ $res.Content | Out-File -FilePath '{temp_file}' -Encoding UTF8 }}"
+        )
+        r = _run_ps(ps, timeout=30)
+
+    if not os.path.exists(temp_file):
+        return {"ok": False, "needs_update": False, "temp_file": "", "output": "Failed to download hosts file."}
+
+    with open(temp_file, encoding="utf-8", errors="replace") as fh:
+        repo_lines = [l.rstrip() for l in fh if l.strip()]
+
+    if not repo_lines:
+        return {"ok": False, "needs_update": False, "temp_file": "", "output": "Downloaded hosts file is empty."}
+
+    hosts_path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\drivers\etc\hosts")
+    try:
+        hosts_text = Path(hosts_path).read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        hosts_text = ""
+
+    needs = repo_lines[0] not in hosts_text or repo_lines[-1] not in hosts_text
+    return {
+        "ok": True,
+        "needs_update": needs,
+        "temp_file": temp_file,
+        "hosts_path": hosts_path,
+        "output": "Up to date." if not needs else "Hosts file needs updating.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Version check
+# ---------------------------------------------------------------------------
+
+def check_updates() -> dict:
+    url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt"
+    ps = f"(Invoke-WebRequest -Uri '{url}' -Headers @{{\"Cache-Control\"=\"no-cache\"}} -UseBasicParsing -TimeoutSec 5).Content.Trim()"
+    r = _run_ps(ps, timeout=15)
+    if r.returncode != 0 or not r.stdout.strip():
+        return {"ok": False, "output": "Failed to fetch version info."}
+    remote = r.stdout.strip()
+    up_to_date = remote == LOCAL_VERSION
+    return {
+        "ok": True,
+        "local": LOCAL_VERSION,
+        "remote": remote,
+        "up_to_date": up_to_date,
+        "release_url": f"https://github.com/Flowseal/zapret-discord-youtube/releases/tag/{remote}",
+        "download_url": "https://github.com/Flowseal/zapret-discord-youtube/releases/latest",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+
+def run_diagnostics(zapret_dir: Path) -> list[dict]:
+    """
+    Returns a list of {'label': str, 'status': 'ok'|'warn'|'error', 'detail': str}.
+    """
+    results = []
+
+    def add(label, status, detail=""):
+        results.append({"label": label, "status": status, "detail": detail})
+
+    # BFE
+    r = _run(["sc", "query", "BFE"])
+    if r.returncode == 0 and "RUNNING" in r.stdout:
+        add("Base Filtering Engine", "ok")
+    else:
+        add("Base Filtering Engine", "error", "BFE is not running — required for zapret")
+
+    # Proxy
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ) as k:
+            val, _ = winreg.QueryValueEx(k, "ProxyEnable")
+            proxy_enabled = bool(val)
+    except OSError:
+        proxy_enabled = False
+
+    if proxy_enabled:
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            ) as k:
+                srv, _ = winreg.QueryValueEx(k, "ProxyServer")
+        except OSError:
+            srv = "unknown"
+        add("System proxy", "warn", f"Proxy is enabled: {srv} — disable if not needed")
+    else:
+        add("System proxy", "ok")
+
+    # TCP timestamps
+    if tcp_timestamps_enabled():
+        add("TCP timestamps", "ok")
+    else:
+        ok = enable_tcp_timestamps()
+        if ok:
+            add("TCP timestamps", "ok", "Was disabled; enabled automatically")
+        else:
+            add("TCP timestamps", "error", "Could not enable TCP timestamps")
+
+    # Adguard
+    r = _run(["tasklist", "/FI", "IMAGENAME eq AdguardSvc.exe"])
+    if "AdguardSvc.exe" in r.stdout:
+        add("Adguard", "error", "Adguard running — may conflict with Discord")
+    else:
+        add("Adguard", "ok")
+
+    # Killer services
+    r = _run(["sc", "query"])
+    sc_all = r.stdout
+    if "killer" in sc_all.lower():
+        add("Killer services", "error", "Killer services conflict with zapret")
+    else:
+        add("Killer services", "ok")
+
+    # Intel Connectivity
+    if "intel" in sc_all.lower() and "connectivity" in sc_all.lower():
+        add("Intel Connectivity", "error", "Intel Connectivity Network Service conflicts with zapret")
+    else:
+        add("Intel Connectivity", "ok")
+
+    # Check Point
+    if "tracsvr" in sc_all.lower() or "epwd" in sc_all.lower():
+        add("Check Point", "error", "Check Point services conflict with zapret")
+    else:
+        add("Check Point", "ok")
+
+    # SmartByte
+    if "smartbyte" in sc_all.lower():
+        add("SmartByte", "error", "SmartByte conflicts with zapret — disable via services.msc")
+    else:
+        add("SmartByte", "ok")
+
+    # Cyrillic path
+    zpath = str(zapret_dir)
+    has_cyrillic = bool(re.search(r"[а-яёА-ЯЁ]", zpath))
+    if has_cyrillic:
+        add("Cyrillic path", "warn", f"Path has Cyrillic characters: {zpath}")
+    else:
+        add("Cyrillic path", "ok")
+
+    # OneDrive
+    onedrive = os.environ.get("OneDrive", "")
+    if onedrive and onedrive.lower() in str(zapret_dir).lower():
+        add("OneDrive", "error", "zapret is inside a OneDrive folder — may cause issues")
+    else:
+        add("OneDrive", "ok")
+
+    # WinDivert64.sys
+    sys_files = list(_bin(zapret_dir).glob("*.sys"))
+    if not sys_files:
+        add("WinDivert64.sys", "error", "File not found in bin/")
+    else:
+        add("WinDivert64.sys", "ok")
+
+    # VPN services
+    vpn_found = [line.split(":")[1].strip() for line in sc_all.splitlines()
+                 if "vpn" in line.lower() or "happservice" in line.lower()]
+    if vpn_found:
+        add("VPN services", "warn", f"VPN services found: {', '.join(vpn_found)} — disable while using zapret")
+    else:
+        add("VPN services", "ok")
+
+    # Secure DNS
+    ps = (
+        "Get-ChildItem -Recurse -Path 'HKLM:System\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\' "
+        "| Get-ItemProperty | Where-Object { $_.DohFlags -gt 0 } | Measure-Object | Select-Object -ExpandProperty Count"
+    )
+    r = _run_ps(ps)
+    try:
+        doh_count = int(r.stdout.strip())
+    except Exception:
+        doh_count = 0
+    if doh_count > 0:
+        add("Secure DNS", "ok")
+    else:
+        add("Secure DNS", "warn", "No encrypted DNS configured — recommended for best bypass")
+
+    # Hosts file YouTube entries
+    hosts_path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\drivers\etc\hosts")
+    try:
+        hosts_text = Path(hosts_path).read_text(encoding="utf-8", errors="replace")
+        if "youtube.com" in hosts_text.lower() or "youtu.be" in hosts_text.lower():
+            add("Hosts file", "warn", "hosts file has youtube.com / youtu.be entries — may block YouTube")
+        else:
+            add("Hosts file", "ok")
+    except Exception:
+        add("Hosts file", "warn", "Could not read hosts file")
+
+    # WinDivert conflict
+    winws_r = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
+    winws_running = "winws2.exe" in winws_r.stdout.lower()
+    wd_state = _sc_query("WinDivert")
+    if not winws_running and wd_state in ("RUNNING", "STOP_PENDING"):
+        add("WinDivert conflict", "warn", "winws2.exe not running but WinDivert is active — run Remove Services")
+    else:
+        add("WinDivert conflict", "ok")
+
+    # Conflicting bypass services
+    conflicting = ["GoodbyeDPI", "discordfix_zapret", "winws1", "winws2"]
+    found_conflicts = [s for s in conflicting if _service_exists(s)]
+    if found_conflicts:
+        add("Conflicting bypasses", "error", f"Found: {', '.join(found_conflicts)}")
+    else:
+        add("Conflicting bypasses", "ok")
+
+    return results
+
+
+def remove_conflicting_services() -> dict[str, str]:
+    """Remove known conflicting bypass services."""
+    targets = ["GoodbyeDPI", "discordfix_zapret", "winws1", "winws2"]
+    out = []
+    for s in targets:
+        if _service_exists(s):
+            _run(["net", "stop", s])
+            r = _run(["sc", "delete", s])
+            out.append(f"Removed {s}: {r.stdout.strip()}")
+    _run(["net", "stop", "WinDivert"])
+    _run(["sc", "delete", "WinDivert"])
+    _run(["net", "stop", "WinDivert14"])
+    _run(["sc", "delete", "WinDivert14"])
+    return {"ok": True, "output": "\n".join(out) or "No conflicting services found."}
+
+
+def clear_discord_cache() -> dict[str, str]:
+    """Close Discord variants and clear their cache folders."""
+    apps = [
+        ("Discord.exe", "Discord", os.path.join(os.environ.get("APPDATA", ""), "discord")),
+        ("DiscordPTB.exe", "Discord PTB", os.path.join(os.environ.get("APPDATA", ""), "discordptb")),
+        ("DiscordCanary.exe", "Discord Canary", os.path.join(os.environ.get("APPDATA", ""), "discordcanary")),
+        ("DiscordDevelopment.exe", "Discord Dev", os.path.join(os.environ.get("APPDATA", ""), "discorddevelopment")),
+    ]
+    out = []
+    found_any = False
+    for exe, name, path in apps:
+        if not os.path.isdir(path):
+            continue
+        found_any = True
+        # Kill process
+        r = _run(["tasklist", "/FI", f"IMAGENAME eq {exe}"])
+        if exe.lower() in r.stdout.lower():
+            kr = _run(["taskkill", "/IM", exe, "/F"])
+            out.append(f"Closed {name}: {'OK' if kr.returncode == 0 else 'failed'}")
+
+        for cache_dir in ["Cache", "Code Cache", "GPUCache"]:
+            d = os.path.join(path, cache_dir)
+            if os.path.isdir(d):
+                try:
+                    shutil.rmtree(d, ignore_errors=True)
+                    out.append(f"Deleted {d}")
+                except Exception as e:
+                    out.append(f"Failed to delete {d}: {e}")
+
+    if not found_any:
+        out.append("No Discord installations found.")
+    return {"ok": True, "output": "\n".join(out)}
+
+
+# ---------------------------------------------------------------------------
+# Replace active fakes
+# ---------------------------------------------------------------------------
+
+def list_bin_fakes(zapret_dir: Path) -> dict:
+    """
+    Returns {
+      'discord_hash': str|None,
+      'game_hash': str|None,
+      'fakes': [{'name': str, 'path': str, 'hash': str}]
+    }.
+    """
+    bin_dir = _bin(zapret_dir)
+    discord_active = bin_dir / "ACTIVE_DISCORD_UDP.bin"
+    game_active = bin_dir / "ACTIVE_GAME_UDP.bin"
+
+    discord_hash = _file_sha256(discord_active) if discord_active.exists() else None
+    game_hash = _file_sha256(game_active) if game_active.exists() else None
+
+    fakes = []
+    for f in sorted(bin_dir.glob("*.bin")):
+        if f.stem.startswith("ACTIVE_"):
+            continue
+        fakes.append({"name": f.stem, "path": str(f), "hash": _file_sha256(f)})
+
+    return {"discord_hash": discord_hash, "game_hash": game_hash, "fakes": fakes}
+
+
+def replace_active_fake(zapret_dir: Path, target: str, source_name: str) -> dict[str, str]:
+    """
+    target: 'discord' or 'game'
+    source_name: basename without extension
+    """
+    bin_dir = _bin(zapret_dir)
+    active = bin_dir / ("ACTIVE_DISCORD_UDP.bin" if target == "discord" else "ACTIVE_GAME_UDP.bin")
+    source = bin_dir / f"{source_name}.bin"
+    if not source.exists():
+        return {"ok": False, "output": f"Source file not found: {source}"}
+    try:
+        shutil.copy2(str(source), str(active))
+        return {"ok": True, "output": f"Replaced {active.name} with {source_name}.bin"}
+    except Exception as e:
+        return {"ok": False, "output": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Run tests
+# ---------------------------------------------------------------------------
+
+def run_tests(zapret_dir: Path) -> dict[str, str]:
+    """Launch the PowerShell test script in a new window."""
+    ps_script = str(_utils(zapret_dir) / "test zapret.ps1")
+    try:
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps_script],
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+        return {"ok": True, "output": "Tests started in a new window."}
+    except Exception as e:
+        return {"ok": False, "output": str(e)}
