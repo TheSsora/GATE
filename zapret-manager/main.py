@@ -158,28 +158,36 @@ class ZapretApp:
                              fg=self.MUTED, font=("Segoe UI", 9), padx=8, pady=3)
         self.pill.grid(row=0, column=1, sticky="e")
 
-        # ---------- Status card ----------
-        status_card = tk.Frame(main, bg=self.CARD)
-        status_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
-        status_card.columnconfigure(1, weight=1)
+        # ---------- VPN power block ----------
+        vpn_card = tk.Frame(main, bg=self.CARD)
+        vpn_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        vpn_card.columnconfigure(0, weight=1)
 
-        def _srow(r, label):
-            tk.Label(status_card, text=label, bg=self.CARD, fg=self.MUTED,
-                     font=("Segoe UI", 9)).grid(row=r, column=0, sticky="w",
-                                                padx=(12, 8), pady=4)
+        self._power_state = "NOT_INSTALLED"
+        self._pulse_phase = 0.0
+        self._power_busy = False
 
-        def _sval(r):
-            v = tk.Label(status_card, text="\u2026", bg=self.CARD, fg=self.MUTED,
-                         font=("Segoe UI", 9, "bold"))
-            v.grid(row=r, column=1, sticky="e", padx=(8, 12), pady=4)
-            return v
+        self.power_canvas = tk.Canvas(vpn_card, width=150, height=150,
+                                      bg=self.CARD, highlightthickness=0, bd=0)
+        self.power_canvas.grid(row=0, column=0, pady=(14, 2))
+        self.power_canvas.bind("<Button-1>", lambda e: self._on_power())
+        self.power_canvas.bind("<Enter>", lambda e: self.power_canvas.configure(cursor="hand2"))
+        self.power_canvas.bind("<Leave>", lambda e: self.power_canvas.configure(cursor=""))
 
-        _srow(0, "Service")
-        self.val_zapret = _sval(0)
-        _srow(1, "WinDivert")
-        self.val_windivert = _sval(1)
-        _srow(2, "Strategy")
-        self.val_strategy = _sval(2)
+        self.power_status_label = tk.Label(vpn_card, text="checking\u2026", bg=self.CARD,
+                                           fg=self.MUTED, font=("Segoe UI", 13, "bold"))
+        self.power_status_label.grid(row=1, column=0)
+
+        self.power_strategy_label = tk.Label(vpn_card, text="", bg=self.CARD,
+                                             fg=self.ACCENT, font=("Segoe UI", 9, "bold"))
+        self.power_strategy_label.grid(row=2, column=0, pady=(1, 0))
+
+        self.val_windivert = tk.Label(vpn_card, text="WinDivert \u00b7 \u2026", bg=self.CARD,
+                                      fg=self.MUTED, font=("Segoe UI", 8))
+        self.val_windivert.grid(row=3, column=0, pady=(4, 12))
+
+        self._draw_power()
+        self._pulse_tick()
 
         # ---------- Strategy selector card ----------
         strat_card = tk.Frame(main, bg=self.CARD)
@@ -325,19 +333,115 @@ class ZapretApp:
         t = threading.Thread(target=loop, daemon=True)
         t.start()
 
+    # ------------------------------------------------------------------
+    # Power button (VPN-style connect/disconnect)
+    # ------------------------------------------------------------------
+    def _state_color(self):
+        st = self._power_state
+        if st == "RUNNING":
+            return self.GREEN
+        if "PENDING" in st:
+            return self.ORANGE
+        return "#565b68"  # off-gray for stopped / not installed
+
+    @staticmethod
+    def _blend(c1, c2, t):
+        """Blend two hex colors; t=0 -> c1, t=1 -> c2."""
+        a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+        b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#%02x%02x%02x" % tuple(int(x + (y - x) * t) for x, y in zip(a, b))
+
+    def _draw_power(self, halo_r=None, halo_color=None):
+        c = self.power_canvas
+        try:
+            c.delete("all")
+        except tk.TclError:
+            return
+        cx = cy = 75
+        r = 46
+        color = self._state_color()
+        if halo_r and halo_color:
+            c.create_oval(cx - halo_r, cy - halo_r, cx + halo_r, cy + halo_r,
+                          outline=halo_color, width=2)
+        # disc + ring
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=self.CARD_HI, outline="")
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=color, width=4)
+        # power icon: arc with gap at top + vertical line
+        c.create_arc(cx - 17, cy - 15, cx + 17, cy + 19, start=-60, extent=300,
+                     style="arc", outline=color, width=4)
+        c.create_line(cx, cy - 27, cx, cy - 2, fill=color, width=4)
+
+    def _pulse_tick(self):
+        """Subtle pulsing halo while the service is running."""
+        try:
+            if not self.power_canvas.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        import math
+        if self._power_state == "RUNNING" and not self._power_busy:
+            self._pulse_phase += 0.08
+            s = 0.5 + 0.5 * math.sin(self._pulse_phase)
+            halo_r = 52 + int(6 * s)
+            halo_color = self._blend(self.BG, self.GREEN, 0.10 + 0.30 * s)
+            self._draw_power(halo_r=halo_r, halo_color=halo_color)
+        self.root.after(50, self._pulse_tick)
+
+    def _on_power(self):
+        if self._power_busy:
+            return
+        state = self._power_state
+        if state == "NOT_INSTALLED":
+            if messagebox.askyesno("Zapret", "Сервис ещё не установлен.\nУстановить сейчас?"):
+                self._on_install()
+            return
+        self._power_busy = True
+        target_stop = state == "RUNNING"
+        self.power_status_label.config(
+            text="Stopping\u2026" if target_stop else "Starting\u2026", fg=self.ORANGE)
+
+        def work():
+            res = backend.stop_service() if target_stop else backend.start_service()
+            self.root.after(0, lambda: self._power_done(res, target_stop))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _power_done(self, res, was_stop):
+        self._power_busy = False
+        if res.get("ok") == "1":
+            self._log(f"Service {'stopped' if was_stop else 'started'} successfully.")
+        else:
+            self._log_err(res.get("output", "") or
+                          f"Failed to {'stop' if was_stop else 'start'} service.")
+        self._update_status_ui()
+
     def _update_status_ui(self):
         status = backend.get_service_status()
         state = status["zapret"]
-        state_text = state.replace("_PENDING", "").replace("_", " ")
-        color = self.GREEN if state == "RUNNING" else (self.ORANGE if "PENDING" in state else self.MUTED)
-        self.val_zapret.config(text=state_text, foreground=color)
+        self._power_state = state
+        self._draw_power()
+
+        # Big status label under the button
+        labels = {
+            "RUNNING": ("Running", self.GREEN),
+            "START_PENDING": ("Starting\u2026", self.ORANGE),
+            "STOP_PENDING": ("Stopping\u2026", self.ORANGE),
+            "STOPPED": ("Stopped", self.MUTED),
+            "NOT_INSTALLED": ("Not installed", self.MUTED),
+        }
+        text, color = labels.get(state, (state.replace("_", " "), self.MUTED))
+        if not self._power_busy:
+            self.power_status_label.config(text=text, fg=color)
 
         wd = status["windivert"]
         wd_text = wd.replace("_PENDING", "").replace("_", " ")
         wd_color = self.GREEN if wd == "RUNNING" else (self.ORANGE if "PENDING" in wd else self.MUTED)
-        self.val_windivert.config(text=wd_text, foreground=wd_color)
+        self.val_windivert.config(text=f"WinDivert \u00b7 {wd_text}", foreground=wd_color)
 
-        self.val_strategy.config(text=status["strategy"] or "not set", foreground=self.FG)
+        strategy = status["strategy"] or ""
+        self.power_strategy_label.config(
+            text=(f"strategy \u00b7 {strategy}" if strategy else "no strategy installed"),
+            fg=self.ACCENT if strategy else self.MUTED)
 
         # Header status pill
         if state == "RUNNING":

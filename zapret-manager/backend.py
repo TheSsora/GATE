@@ -552,6 +552,24 @@ def remove_services() -> dict[str, str]:
 # IPSet update
 # ---------------------------------------------------------------------------
 
+def start_service() -> dict[str, str]:
+    """Start the zapret Windows service."""
+    if not _service_exists("zapret"):
+        return {"ok": "0", "output": "Service 'zapret' is not installed."}
+    r = _run(["sc", "start", "zapret"], timeout=60)
+    out = ((r.stdout or "") + (r.stderr or "")).strip()
+    return {"ok": "1" if r.returncode == 0 else "0", "output": out}
+
+
+def stop_service() -> dict[str, str]:
+    """Stop the zapret Windows service."""
+    if not _service_exists("zapret"):
+        return {"ok": "0", "output": "Service 'zapret' is not installed."}
+    r = _run(["sc", "stop", "zapret"], timeout=60)
+    out = ((r.stdout or "") + (r.stderr or "")).strip()
+    return {"ok": "1" if r.returncode == 0 else "0", "output": out}
+
+
 def update_ipset(zapret_dir: Path, progress_cb=None) -> dict[str, str]:
     url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt"
     out = str(_lists(zapret_dir) / "ipset-all.txt")
