@@ -166,6 +166,7 @@ class ZapretApp:
         self._power_state = "NOT_INSTALLED"
         self._pulse_phase = 0.0
         self._power_busy = False
+        self._direct_mode = False
 
         self.power_canvas = tk.Canvas(vpn_card, width=150, height=150,
                                       bg=self.CARD, highlightthickness=0, bd=0)
@@ -394,6 +395,9 @@ class ZapretApp:
         if state == "NOT_INSTALLED":
             if messagebox.askyesno("Zapret", "Сервис ещё не установлен.\nУстановить сейчас?"):
                 self._on_install()
+            else:
+                # User declined service install \u2014 run the strategy directly
+                self._start_direct()
             return
         self._power_busy = True
         target_stop = state == "RUNNING"
@@ -401,10 +405,37 @@ class ZapretApp:
             text="Stopping\u2026" if target_stop else "Starting\u2026", fg=self.ORANGE)
 
         def work():
-            res = backend.stop_service() if target_stop else backend.start_service()
+            if target_stop:
+                res = (backend.stop_strategy_direct() if self._direct_mode
+                       else backend.stop_service())
+            else:
+                res = backend.start_service()
             self.root.after(0, lambda: self._power_done(res, target_stop))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _start_direct(self):
+        """Run the selected strategy as a standalone winws2.exe process."""
+        bat = self.selected_strategy.get()
+        if not bat:
+            messagebox.showwarning("Zapret", "Сначала выберите стратегию.")
+            return
+        self._power_busy = True
+        self.power_status_label.config(text="Starting\u2026", fg=self.ORANGE)
+
+        def work():
+            res = backend.run_strategy_direct(self.zapret_dir, bat)
+            self.root.after(0, lambda: self._direct_done(res))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _direct_done(self, res):
+        self._power_busy = False
+        if res.get("ok") == "1":
+            self._log("Strategy started directly (no service installed).")
+        else:
+            self._log_err(res.get("output", "") or "Failed to start strategy.")
+        self._update_status_ui()
 
     def _power_done(self, res, was_stop):
         self._power_busy = False
@@ -417,7 +448,14 @@ class ZapretApp:
 
     def _update_status_ui(self):
         status = backend.get_service_status()
-        state = status["zapret"]
+        raw_state = status["zapret"]
+        # Direct mode: no service installed, but winws2.exe is running
+        if raw_state == "NOT_INSTALLED" and status.get("winws2_running"):
+            self._direct_mode = True
+            state = "RUNNING"
+        else:
+            self._direct_mode = False
+            state = raw_state
         self._power_state = state
         self._draw_power()
 
@@ -439,6 +477,9 @@ class ZapretApp:
         self.val_windivert.config(text=f"WinDivert \u00b7 {wd_text}", foreground=wd_color)
 
         strategy = status["strategy"] or ""
+        if not strategy and self._direct_mode:
+            bat = self.selected_strategy.get()
+            strategy = Path(bat).stem if bat else "direct"
         self.power_strategy_label.config(
             text=(f"strategy \u00b7 {strategy}" if strategy else "no strategy installed"),
             fg=self.ACCENT if strategy else self.MUTED)

@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import hashlib
 import winreg
 from pathlib import Path
@@ -566,6 +567,56 @@ def stop_service() -> dict[str, str]:
     if not _service_exists("zapret"):
         return {"ok": "0", "output": "Service 'zapret' is not installed."}
     r = _run(["sc", "stop", "zapret"], timeout=60)
+    out = ((r.stdout or "") + (r.stderr or "")).strip()
+    return {"ok": "1" if r.returncode == 0 else "0", "output": out}
+
+
+def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
+    """
+    Run the chosen strategy directly as a standalone winws2.exe process,
+    without installing a Windows service. Used when the user declines
+    service installation.
+    """
+    exe = _bin(zapret_dir) / "winws2.exe"
+    if not exe.exists():
+        return {"ok": "0", "output": f"{exe} not found."}
+
+    game_filter = get_game_filter(zapret_dir)
+    yt_mode = get_youtube_ws_mode(zapret_dir)
+    parsed_args = _resolve_bat_args(zapret_dir, bat_name, game_filter, yt_mode)
+    if parsed_args is None:
+        return {"ok": "0", "output": f"Could not parse winws2 command from {bat_name}"}
+
+    enable_tcp_timestamps()
+
+    # Kill leftover direct process (only safe when no service exists,
+    # otherwise we would kill the service's own winws2).
+    if not _service_exists("zapret"):
+        _run(["taskkill", "/IM", "winws2.exe", "/F"])
+
+    # Unescape quotes for direct CreateProcess (they were escaped for sc binPath)
+    args = parsed_args.replace('\\"', '"')
+    cmd = f'"{exe}" {args}'
+    try:
+        subprocess.Popen(
+            cmd,
+            cwd=str(_bin(zapret_dir)),
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except OSError as e:
+        return {"ok": "0", "output": f"Failed to start winws2.exe: {e}"}
+
+    # Give it a moment and verify the process is alive
+    time.sleep(1.0)
+    r = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
+    if "winws2.exe" in r.stdout.lower():
+        return {"ok": "1", "output": f"{bat_name} started directly (no service)."}
+    return {"ok": "0", "output": "winws2.exe exited immediately \u2014 check the strategy arguments."}
+
+
+def stop_strategy_direct() -> dict[str, str]:
+    """Stop a directly-run winws2.exe process (no service involved)."""
+    r = _run(["taskkill", "/IM", "winws2.exe", "/F"])
     out = ((r.stdout or "") + (r.stderr or "")).strip()
     return {"ok": "1" if r.returncode == 0 else "0", "output": out}
 
