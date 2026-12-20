@@ -525,6 +525,73 @@ def install_service(zapret_dir: Path, bat_name: str) -> dict[str, str]:
     return {"ok": success, "output": "\n".join(out_lines)}
 
 
+def switch_strategy(zapret_dir: Path, bat_name: str) -> dict:
+    """
+    Switch the active strategy to `bat_name` without any prompts.
+
+    Modes:
+      - service installed & running  -> sc config binPath + restart (mode='service')
+      - service installed & stopped  -> sc config only, applies on next start (mode='service')
+      - no service, winws2 running   -> kill and relaunch directly (mode='direct')
+      - nothing active               -> selection remembered for next start (mode='select')
+
+    Returns {'ok': '1'/'0', 'output': str, 'mode': str}.
+    """
+    game_filter = get_game_filter(zapret_dir)
+    yt_mode = get_youtube_ws_mode(zapret_dir)
+    parsed_args = _resolve_bat_args(zapret_dir, bat_name, game_filter, yt_mode)
+    if parsed_args is None:
+        return {"ok": "0", "output": f"Could not parse winws2 command from {bat_name}", "mode": "select"}
+
+    status = get_service_status()
+
+    # --- Service mode -------------------------------------------------------
+    if _service_exists("zapret"):
+        enable_tcp_timestamps()
+        exe_path = str(_bin(zapret_dir) / "winws2.exe")
+        bin_path_arg = f'"{exe_path}" {parsed_args}'
+        r = _run(["sc", "config", "zapret", "binPath=", bin_path_arg])
+
+        # Update registry tag (stem, same as service.bat / install_service)
+        stem = Path(bat_name).stem
+        reg_note = ""
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"System\CurrentControlSet\Services\zapret",
+                access=winreg.KEY_SET_VALUE,
+            ) as k:
+                winreg.SetValueEx(k, "zapret-discord-youtube", 0, winreg.REG_SZ, stem)
+        except OSError as e:
+            reg_note = f"Registry write failed: {e}"
+
+        if r.returncode != 0:
+            return {"ok": "0",
+                    "output": (r.stdout or r.stderr or "sc config failed") + reg_note,
+                    "mode": "service"}
+
+        # Restart only if it is actually running now
+        if status.get("winws2_running") or status.get("zapret") == "RUNNING":
+            _run(["net", "stop", "zapret"])
+            r2 = _run(["sc", "start", "zapret"], timeout=60)
+            ok = r2.returncode == 0
+            return {"ok": "1" if ok else "0",
+                    "output": (r2.stdout or r2.stderr or "") + reg_note,
+                    "mode": "service"}
+        return {"ok": "1", "output": f"Strategy updated for next start. {reg_note}".strip(),
+                "mode": "service"}
+
+    # --- Direct mode --------------------------------------------------------
+    if status.get("winws2_running"):
+        res = run_strategy_direct(zapret_dir, bat_name)
+        res.setdefault("mode", "direct")
+        return res
+
+    # --- Nothing active: just remember the selection -------------------------
+    return {"ok": "1", "output": f"{bat_name} selected (will be used on next start).",
+            "mode": "select"}
+
+
 def remove_services() -> dict[str, str]:
     """Stop and remove zapret + WinDivert services, kill winws2.exe."""
     out_lines = []
@@ -627,6 +694,7 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
     time.sleep(1.5)
     r = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
     if "winws2.exe" in r.stdout.lower():
+        set_last_direct_strategy(bat_name)
         return {"ok": "1", "output": f"{bat_name} started directly (no service). Log: {log_path.name}"}
 
     # Process died — surface the captured output to help debugging
@@ -640,6 +708,24 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
         except OSError:
             pass
     return {"ok": "0", "output": f"winws2.exe exited immediately{tail} — check the strategy arguments."}
+
+
+_LAST_DIRECT_FILE = Path(__file__).resolve().parent / "last_direct.txt"
+
+
+def set_last_direct_strategy(bat_name: str) -> None:
+    """Remember which strategy was last started directly (survives app restart)."""
+    try:
+        _LAST_DIRECT_FILE.write_text(bat_name, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def get_last_direct_strategy() -> str:
+    try:
+        return _LAST_DIRECT_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def stop_strategy_direct() -> dict[str, str]:

@@ -201,7 +201,7 @@ class ZapretApp:
         self.combo_strategies = ttk.Combobox(strat_card, textvariable=self.selected_strategy,
                                              values=self.strategies, state="readonly")
         self.combo_strategies.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
-        self.combo_strategies.bind("<<ComboboxSelected>>", lambda e: self._maybe_install())
+        self.combo_strategies.bind("<<ComboboxSelected>>", lambda e: self._on_strategy_selected())
 
         # ---------- Settings card ----------
         cfg_card = tk.Frame(main, bg=self.CARD)
@@ -310,7 +310,14 @@ class ZapretApp:
 
     def _refresh_strategies(self):
         self.strategies = backend.list_strategies(self.zapret_dir)
-        if self.strategies and not self.selected_strategy.get():
+        if not self.strategies:
+            return
+        # Prefer the currently installed/active strategy, else first in list
+        cur = backend.get_current_strategy() or backend.get_last_direct_strategy()
+        match = next((b for b in self.strategies if Path(b).stem == cur), None) if cur else None
+        if match and not self.selected_strategy.get():
+            self.selected_strategy.set(match)
+        elif not self.selected_strategy.get():
             self.selected_strategy.set(self.strategies[0])
 
     def _log(self, text: str):
@@ -478,8 +485,18 @@ class ZapretApp:
 
         strategy = status["strategy"] or ""
         if not strategy and self._direct_mode:
-            bat = self.selected_strategy.get()
-            strategy = Path(bat).stem if bat else "direct"
+            # Direct mode: fall back to the last directly-started strategy
+            last = backend.get_last_direct_strategy()
+            strategy = Path(last).stem if last else (
+                Path(self.selected_strategy.get()).stem
+                if self.selected_strategy.get() else "direct")
+
+        # Keep the combobox in sync with the active strategy (registry stores stem)
+        if (strategy and self.strategies and state == "RUNNING"
+                and not getattr(self, "_switching", False) and not self._power_busy):
+            match = next((b for b in self.strategies if Path(b).stem == strategy), None)
+            if match and self.selected_strategy.get() != match:
+                self.selected_strategy.set(match)
         self.power_strategy_label.config(
             text=(f"strategy \u00b7 {strategy}" if strategy else "no strategy installed"),
             fg=self.ACCENT if strategy else self.MUTED)
@@ -530,11 +547,34 @@ class ZapretApp:
             self.btn_install.config(state="normal", text="Install Service")
             self._update_status_ui()
 
-    def _maybe_install(self):
-        # Optional: auto-install on strategy change
-        # For safety, ask first
-        if messagebox.askyesno("Zapret Manager", f"Install strategy '{self.selected_strategy.get()}'?"):
-            self._on_install()
+    def _on_strategy_selected(self):
+        """Strategy picked from the list: switch to it automatically, no prompts."""
+        bat = self.selected_strategy.get()
+        if not bat or getattr(self, "_switching", False) or self._power_busy:
+            return
+        # switch_strategy() handles all cases: running service (restart),
+        # stopped service (update for next start), direct mode (relaunch),
+        # nothing active (remember selection).
+        self._switching = True
+        self.power_status_label.config(text="Switching\u2026", fg=self.ORANGE)
+
+        def work():
+            res = backend.switch_strategy(self.zapret_dir, bat)
+            self.root.after(0, lambda: self._switch_done(res))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _switch_done(self, res):
+        self._switching = False
+        mode = res.get("mode", "")
+        if str(res.get("ok")) == "1":
+            if mode == "select":
+                pass  # nothing was running; selection remembered silently
+            else:
+                self._log_ok(f"Switched to {self.selected_strategy.get()}.")
+        else:
+            self._log_err(res.get("output", "") or "Strategy switch failed.")
+        self._update_status_ui()
 
     def _on_remove_services(self):
         if not messagebox.askyesno("Zapret Manager", "Remove zapret and WinDivert services? This will stop traffic interception."):
