@@ -400,11 +400,9 @@ class ZapretApp:
             return
         state = self._power_state
         if state == "NOT_INSTALLED":
-            if messagebox.askyesno("Zapret", "Сервис ещё не установлен.\nУстановить сейчас?"):
-                self._on_install()
-            else:
-                # User declined service install \u2014 run the strategy directly
-                self._start_direct()
+            # No service installed — just run the selected strategy directly,
+            # no prompts.
+            self._start_direct()
             return
         self._power_busy = True
         target_stop = state == "RUNNING"
@@ -439,7 +437,7 @@ class ZapretApp:
     def _direct_done(self, res):
         self._power_busy = False
         if res.get("ok") == "1":
-            self._log("Strategy started directly (no service installed).")
+            self._log_ok(f"Started: {self.selected_strategy.get()}")
         else:
             self._log_err(res.get("output", "") or "Failed to start strategy.")
         self._update_status_ui()
@@ -456,8 +454,8 @@ class ZapretApp:
     def _update_status_ui(self):
         status = backend.get_service_status()
         raw_state = status["zapret"]
-        # Direct mode: no service installed, but winws2.exe is running
-        if raw_state == "NOT_INSTALLED" and status.get("winws2_running"):
+        # Direct mode: winws2.exe is running without the service being active
+        if status.get("winws2_running") and raw_state != "RUNNING":
             self._direct_mode = True
             state = "RUNNING"
         else:
@@ -552,9 +550,11 @@ class ZapretApp:
         bat = self.selected_strategy.get()
         if not bat or getattr(self, "_switching", False) or self._power_busy:
             return
-        # switch_strategy() handles all cases: running service (restart),
-        # stopped service (update for next start), direct mode (relaunch),
-        # nothing active (remember selection).
+        if self._power_state != "RUNNING":
+            # Nothing active — selection means "start this strategy now"
+            self._start_direct()
+            return
+        # Something is running — hot-switch to the newly selected strategy.
         self._switching = True
         self.power_status_label.config(text="Switching\u2026", fg=self.ORANGE)
 
