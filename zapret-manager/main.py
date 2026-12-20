@@ -147,8 +147,10 @@ class ZapretApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Zapret Manager")
-        self.root.geometry("410x780")
-        self.root.minsize(410, 780)
+        self._win_w, self._win_h_full = 410, 780
+        self._log_expanded = True
+        self.root.geometry(f"{self._win_w}x{self._win_h_full}")
+        self.root.minsize(self._win_w, self._win_h_full)
         self.root.resizable(False, False)
 
         # Style
@@ -158,7 +160,6 @@ class ZapretApp:
         except tk.TclError:
             self.style.theme_use("clam")
 
-        self.root.iconbitmap(default=self._get_icon())
         self.zapret_dir = backend.get_zapret_dir()
 
         # State (init first)
@@ -249,16 +250,6 @@ class ZapretApp:
         self.root.option_add("*TCombobox*Listbox.selectBackground", self.ACCENT)
         self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
         self.root.option_add("*TCombobox*Listbox.borderWidth", 0)
-
-    def _get_icon(self):
-        """Return a 1x1 transparent PNG as icon to suppress default Tk icon."""
-        import base64
-        png = (
-            b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-        )
-        path = Path(os.environ.get("TEMP", ".")) / "dummy.ico"
-        path.write_bytes(base64.b64decode(png))
-        return str(path)
 
     def _build_ui(self):
         self.root.columnconfigure(0, weight=1)
@@ -465,6 +456,11 @@ class ZapretApp:
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
                                             padx=12, pady=(8, 2))
 
+        self.btn_log_toggle = tk.Label(log_card, text="\u25be Hide", bg=self.CARD,
+                                       fg=self.MUTED, font=("Segoe UI", 9), cursor="hand2")
+        self.btn_log_toggle.grid(row=0, column=1, sticky="e", padx=(8, 12), pady=(8, 2))
+        self.btn_log_toggle.bind("<Button-1>", lambda e: self._toggle_log())
+
         self.log_text = scrolledtext.ScrolledText(
             log_card, wrap="word", state="disabled", height=5, width=30,
             bg=self.CARD_HI, fg=self.MUTED, insertbackground=self.FG,
@@ -473,6 +469,23 @@ class ZapretApp:
         self.log_text.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
         self.log_text.tag_config("ok", foreground=self.GREEN)
         self.log_text.tag_config("err", foreground=self.RED)
+
+    def _toggle_log(self):
+        """Collapse/expand the log panel so the window stays compact."""
+        self._log_expanded = not self._log_expanded
+        if self._log_expanded:
+            self.log_text.grid()
+            self.root.geometry(f"{self._win_w}x{self._win_h_full}")
+            self.root.minsize(self._win_w, self._win_h_full)
+            self.btn_log_toggle.config(text="\u25be Hide")
+        else:
+            area = max(self.log_text.winfo_height(), 40) + 8
+            if not hasattr(self, "_win_h_collapsed"):
+                self._win_h_collapsed = self._win_h_full - area
+            self.log_text.grid_remove()
+            self.root.geometry(f"{self._win_w}x{self._win_h_collapsed}")
+            self.root.minsize(self._win_w, self._win_h_collapsed)
+            self.btn_log_toggle.config(text="\u25b8 Show")
 
     # --------------------------------------------------------------------------
     # Logic
@@ -490,18 +503,24 @@ class ZapretApp:
         elif not self.selected_strategy.get():
             self.selected_strategy.set(self.strategies[0])
 
-    def _log(self, text: str):
+    def _log(self, text: str, tag=None):
+        """Append a line to the log; optional tag colors the [OK]/[ERROR] prefix."""
         self.log_text.config(state="normal")
-        self.log_text.insert("end", f"{text}\n")
+        if tag and " " in text:
+            head, rest = text.split(" ", 1)
+            self.log_text.insert("end", head, (tag,))
+            self.log_text.insert("end", f" {rest}\n")
+        else:
+            self.log_text.insert("end", f"{text}\n")
         self.log_text.see("end")
         self.log_text.config(state="disabled")
         self.root.update_idletasks()
 
     def _log_ok(self, msg: str):
-        self._log(f"[OK] {msg}")
+        self._log(f"[OK] {msg}", "ok")
 
     def _log_err(self, msg: str):
-        self._log(f"[ERROR] {msg}")
+        self._log(f"[ERROR] {msg}", "err")
 
     def _start_status_thread(self):
         def loop():
