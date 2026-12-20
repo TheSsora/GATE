@@ -425,18 +425,32 @@ class ZapretApp:
         win.title("Zapret Tools")
         win.configure(bg=self.BG)
         try:
-            # No taskbar entry, compact title bar — stays a side panel
-            win.attributes("-toolwindow", True)
+            # Borderless panel: no Windows frame, looks like part of the app
+            win.overrideredirect(True)
+            win.transient(self.root)  # always above the main window
         except tk.TclError:
             pass
-        win.transient(self.root)  # always above the main window
         win.resizable(False, False)
         win.protocol("WM_DELETE_WINDOW", win.withdraw)  # close = hide, keep state
 
+        # Custom slim header (replaces the Windows title bar)
+        hdr_bar = tk.Frame(win, bg=self.BG)
+        hdr_bar.grid(row=0, column=0, sticky="ew")
+        hdr_bar.columnconfigure(0, weight=1)
+        tk.Label(hdr_bar, text="Zapret Tools", bg=self.BG, fg=self.FG,
+                 font=("Segoe UI", 10, "bold")).grid(row=0, column=0, sticky="w",
+                                                     padx=14, pady=(12, 6))
+        close_lbl = tk.Label(hdr_bar, text="\u2715", bg=self.BG, fg=self.MUTED,
+                             font=("Segoe UI", 11), cursor="hand2")
+        close_lbl.grid(row=0, column=1, sticky="e", padx=(8, 14))
+        close_lbl.bind("<Button-1>", lambda e: win.withdraw())
+        close_lbl.bind("<Enter>", lambda e: close_lbl.config(fg=self.RED))
+        close_lbl.bind("<Leave>", lambda e: close_lbl.config(fg=self.MUTED))
+
         body = tk.Frame(win, bg=self.BG)
-        body.grid(sticky="nsew", padx=14, pady=(12, 10))
+        body.grid(row=1, column=0, sticky="nsew", padx=14, pady=(2, 10))
         win.columnconfigure(0, weight=1)
-        win.rowconfigure(0, weight=1)
+        win.rowconfigure(1, weight=1)
         body.columnconfigure(0, weight=1)
         body.rowconfigure(10, weight=1)  # console stretches
 
@@ -497,21 +511,31 @@ class ZapretApp:
         self.log_text.tag_config("ok", foreground=self.GREEN)
         self.log_text.tag_config("err", foreground=self.RED)
 
-        win.geometry(f"{self._tools_w}x540+0+0")
         win.withdraw()  # hidden until the Tools button is pressed
         self._tools_win = win
-        self._tools_follow()
+        # Follow main window moves/resizes instantly (no polling lag)
+        self.root.bind("<Configure>", lambda e: self._place_tools_win(check=True))
 
-    def _place_tools_win(self):
-        """Position the tools window right next to the main one."""
-        self.root.update_idletasks()
-        x = self.root.winfo_rootx() + self.root.winfo_width() + 10
-        y = self.root.winfo_rooty()
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        if x + self._tools_w > sw:  # no room on the right — put it on the left
-            x = max(4, self.root.winfo_rootx() - 10 - self._tools_w)
-        y = min(y, sh - 200)
-        self._tools_win.geometry(f"+{int(x)}+{int(max(4, y))}")
+    def _place_tools_win(self, check=False):
+        """Glue the tools panel to the right edge of the main window.
+        Same height as the main window so both look like one app."""
+        win = getattr(self, "_tools_win", None)
+        if not win or not win.winfo_exists():
+            return
+        try:
+            if check and win.state() == "withdrawn":
+                return  # only reposition while visible (Configure fires a lot)
+            self.root.update_idletasks()
+            h = max(self.root.winfo_height(), 200)
+            x = self.root.winfo_rootx() + self.root.winfo_width()
+            y = self.root.winfo_rooty()
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            if x + self._tools_w > sw:  # no room on the right — put it on the left
+                x = max(4, self.root.winfo_rootx() - self._tools_w)
+            y = min(y, sh - 200)
+            win.geometry(f"{self._tools_w}x{h}+{int(x)}+{int(max(4, y))}")
+        except tk.TclError:
+            pass
 
     def _toggle_tools_win(self):
         win = getattr(self, "_tools_win", None)
@@ -523,20 +547,6 @@ class ZapretApp:
             win.lift()
         else:
             win.withdraw()
-
-    def _tools_follow(self):
-        """Keep the tools window glued to the main one while it moves."""
-        try:
-            if not (self._tools_win and self._tools_win.winfo_exists()):
-                return
-            if self._tools_win.state() != "withdrawn":
-                x = self.root.winfo_rootx() + self.root.winfo_width() + 10
-                y = self.root.winfo_rooty()
-                if (self._tools_win.winfo_x(), self._tools_win.winfo_y()) != (int(x), int(y)):
-                    self._tools_win.geometry(f"+{int(x)}+{int(max(4, y))}")
-        except tk.TclError:
-            return
-        self.root.after(200, self._tools_follow)
 
     def _clear_log(self):
         self.log_text.config(state="normal")
