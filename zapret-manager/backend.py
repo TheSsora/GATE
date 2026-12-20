@@ -5,6 +5,7 @@ Replicates all interactive actions from service.bat without launching it.
 
 import os
 import re
+import sys
 import shutil
 import subprocess
 import time
@@ -292,6 +293,51 @@ def set_check_updates(zapret_dir: Path, enabled: bool) -> None:
         flag.write_text("ENABLED\n", encoding="utf-8")
     else:
         flag.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Autostart (app-as-service): the app itself runs at login and auto-starts
+# the last active strategy. Stored in HKCU\...\Run — no admin required.
+# ---------------------------------------------------------------------------
+
+_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_RUN_VALUE_NAME = "ZapretManager"
+
+
+def _autostart_command() -> str:
+    """Command line Windows will execute at login."""
+    if getattr(sys, "frozen", False):
+        # Packaged exe (PyInstaller etc.) — just run itself
+        return f'"{sys.executable}"'
+    exe = Path(sys.executable)
+    if exe.name.lower() == "python.exe":
+        pw = exe.with_name("pythonw.exe")
+        if pw.exists():
+            exe = pw  # pythonw → no console window at login
+    script = Path(__file__).resolve().parent / "main.py"
+    return f'"{exe}" "{script}"'
+
+
+def get_autostart() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as key:
+            value, _ = winreg.QueryValueEx(key, _RUN_VALUE_NAME)
+            return bool(value)
+    except OSError:
+        return False
+
+
+def set_autostart(enabled: bool) -> None:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0,
+                        winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, _RUN_VALUE_NAME, 0, winreg.REG_SZ,
+                              _autostart_command())
+        else:
+            try:
+                winreg.DeleteValue(key, _RUN_VALUE_NAME)
+            except FileNotFoundError:
+                pass
 
 
 # ---------------------------------------------------------------------------

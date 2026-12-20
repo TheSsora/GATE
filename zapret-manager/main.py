@@ -166,6 +166,10 @@ class ZapretApp:
         # Initial status fetch
         self._start_status_thread()
 
+        # App-as-service: if autostart is enabled, launch the last strategy
+        if backend.get_autostart():
+            self.root.after(1200, self._auto_start_last)
+
     # ------------------------------------------------------------------
     # Dark VPN-style theme palette
     # ------------------------------------------------------------------
@@ -380,7 +384,15 @@ class ZapretApp:
                                             padx=(12, 8), pady=(4, 10))
         self.tgl_updates = ToggleSwitch(cfg_card, command=self._on_updates_toggle,
                                         on_color=self.ACCENT, bg=self.CARD)
-        self.tgl_updates.grid(row=3, column=1, sticky="e", padx=(8, 12), pady=(4, 10))
+        self.tgl_updates.grid(row=3, column=1, sticky="e", padx=(8, 12), pady=(4, 6))
+
+        # Autostart row — the app itself acts as the "service"
+        tk.Label(cfg_card, text="Run at Startup", bg=self.CARD, fg=self.FG,
+                 font=("Segoe UI", 9)).grid(row=4, column=0, sticky="w",
+                                            padx=(12, 8), pady=(0, 10))
+        self.tgl_autostart = ToggleSwitch(cfg_card, command=self._on_autostart_toggle,
+                                          on_color=self.GREEN, bg=self.CARD)
+        self.tgl_autostart.grid(row=4, column=1, sticky="e", padx=(8, 12), pady=(0, 10))
 
         # ---------- Primary actions ----------
         act = tk.Frame(main, bg=self.BG)
@@ -674,6 +686,9 @@ class ZapretApp:
 
         self.tgl_updates.set(backend.get_check_updates(self.zapret_dir))
 
+        if hasattr(self, "tgl_autostart"):
+            self.tgl_autostart.set(backend.get_autostart())
+
         yt = backend.get_youtube_ws_mode(self.zapret_dir)
         if not getattr(self, "_yt_changing", False):
             self.yt_mode.set(yt)
@@ -815,6 +830,33 @@ class ZapretApp:
                          else "Auto-update check disabled.")
         except OSError as e:
             self._log_err(f"Failed to update auto-update setting: {e}")
+
+    def _on_autostart_toggle(self, on: bool):
+        try:
+            backend.set_autostart(on)
+            if on:
+                self._log_ok("Added to startup — app will launch with Windows "
+                             "and start the active strategy automatically.")
+            else:
+                self._log_ok("Removed from startup.")
+        except OSError as e:
+            self._log_err(f"Failed to change autostart: {e}")
+
+    def _auto_start_last(self):
+        """Launch the last directly-started strategy on app start (autostart mode)."""
+        if self._power_busy or self._power_state == "RUNNING":
+            return
+        last = backend.get_last_direct_strategy()
+        if not last:
+            return
+        # Match by stem — the path may have moved between sessions
+        match = next((b for b in self.strategies
+                      if Path(b).stem == Path(last).stem), None)
+        if not match:
+            return
+        self.selected_strategy.set(match)
+        self._log(f"Autostart: launching {Path(match).name}…")
+        self._start_direct()
 
     def _on_ipset_toggle(self):
         status_before = backend.get_ipset_status(self.zapret_dir)
