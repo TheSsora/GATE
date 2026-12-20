@@ -147,8 +147,7 @@ class ZapretApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Zapret Manager")
-        self._win_w, self._win_h_full = 410, 780
-        self._log_expanded = True
+        self._win_w, self._win_h_full = 410, 630
         self.root.geometry(f"{self._win_w}x{self._win_h_full}")
         self.root.minsize(self._win_w, self._win_h_full)
         self.root.resizable(False, False)
@@ -244,6 +243,14 @@ class ZapretApp:
               background=[("active", self.BG)],
               indicatorbackground=[("selected", self.ACCENT), ("!selected", self.CARD_HI)])
 
+        # Notebook tabs
+        s.configure("TNotebook", background=self.BG, borderwidth=0)
+        s.configure("TNotebook.Tab", background=self.CARD_HI, foreground=self.MUTED,
+                    padding=(18, 7), font=("Segoe UI", 9), borderwidth=0)
+        s.map("TNotebook.Tab",
+              background=[("selected", self.ACCENT)],
+              foreground=[("selected", "#ffffff")])
+
         # Dark dropdown list for comboboxes
         self.root.option_add("*TCombobox*Listbox.background", self.CARD_HI)
         self.root.option_add("*TCombobox*Listbox.foreground", self.FG)
@@ -258,7 +265,18 @@ class ZapretApp:
         main = tk.Frame(self.root, bg=self.BG)
         main.grid(sticky="nsew", padx=16, pady=(14, 12))
         main.columnconfigure(0, weight=1)
-        main.rowconfigure(7, weight=1)  # log stretches
+        main.rowconfigure(1, weight=1)
+
+        # ---------- Notebook: Main / Tools / Log tabs ----------
+        self.nb = ttk.Notebook(main)
+        self.nb.grid(row=1, column=0, sticky="nsew")
+
+        tab_main = tk.Frame(self.nb, bg=self.BG)
+        self.nb.add(tab_main, text="  Main  ")
+        tab_tools = tk.Frame(self.nb, bg=self.BG)
+        self.nb.add(tab_tools, text="  Tools  ")
+        tab_log = tk.Frame(self.nb, bg=self.BG)
+        self.nb.add(tab_log, text="  Log  ")
 
         # ---------- Header: title + status pill ----------
         header = tk.Frame(main, bg=self.BG)
@@ -273,8 +291,8 @@ class ZapretApp:
         self.pill.grid(row=0, column=1, sticky="e")
 
         # ---------- VPN power block ----------
-        vpn_card = tk.Frame(main, bg=self.CARD)
-        vpn_card.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        vpn_card = tk.Frame(tab_main, bg=self.CARD)
+        vpn_card.grid(row=0, column=0, sticky="ew", pady=(10, 6))
         vpn_card.columnconfigure(0, weight=1)
 
         self._power_state = "NOT_INSTALLED"
@@ -305,8 +323,8 @@ class ZapretApp:
         self._pulse_tick()
 
         # ---------- Strategy selector card ----------
-        strat_card = tk.Frame(main, bg=self.CARD)
-        strat_card.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        strat_card = tk.Frame(tab_main, bg=self.CARD)
+        strat_card.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         strat_card.columnconfigure(0, weight=1)
 
         tk.Label(strat_card, text="Strategy", bg=self.CARD, fg=self.MUTED,
@@ -320,8 +338,8 @@ class ZapretApp:
         _no_select_highlight(self.combo_strategies)
 
         # ---------- Settings card ----------
-        cfg_card = tk.Frame(main, bg=self.CARD)
-        cfg_card.grid(row=3, column=0, sticky="ew", pady=(0, 6))
+        cfg_card = tk.Frame(tab_main, bg=self.CARD)
+        cfg_card.grid(row=2, column=0, sticky="ew", pady=(0, 6))
         cfg_card.columnconfigure(1, weight=1)
 
         self.game_mode = tk.StringVar(value="all")
@@ -401,91 +419,83 @@ class ZapretApp:
         self.tgl_autostart.grid(row=4, column=1, sticky="e", padx=(8, 12), pady=(0, 8))
 
         # ---------- Primary actions ----------
-        act = tk.Frame(main, bg=self.BG)
-        act.grid(row=4, column=0, sticky="ew", pady=(0, 5))
+        act = tk.Frame(tab_main, bg=self.BG)
+        act.grid(row=3, column=0, sticky="ew", pady=(0, 8))
         act.columnconfigure(0, weight=1)
 
         self.btn_ipset = ttk.Button(act, text="Toggle IPSet",
                                     command=self._on_ipset_toggle)
         self.btn_ipset.grid(row=0, column=0, sticky="ew")
 
-        # ---------- Updates row ----------
-        upd = tk.Frame(main, bg=self.BG)
-        upd.grid(row=5, column=0, sticky="ew", pady=(0, 5))
-        upd.columnconfigure((0, 1, 2), weight=1)
+        # ---------- Tools tab: Updates section ----------
+        tab_tools.columnconfigure(0, weight=1)
 
-        self.btn_update_ipset = ttk.Button(upd, text="IPSet",
-                                           command=lambda: threading.Thread(target=self._on_update_ipset, daemon=True).start())
-        self.btn_update_ipset.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-
-        self.btn_update_hosts = ttk.Button(upd, text="Hosts",
-                                           command=self._on_update_hosts)
-        self.btn_update_hosts.grid(row=0, column=1, sticky="ew", padx=4)
-
-        self.btn_check_ver = ttk.Button(upd, text="Version",
-                                        command=lambda: threading.Thread(target=self._on_check_version, daemon=True).start())
-        self.btn_check_ver.grid(row=0, column=2, sticky="ew", padx=(4, 0))
-
-        # ---------- Tools row ----------
-        tools = tk.Frame(main, bg=self.BG)
-        tools.grid(row=6, column=0, sticky="ew", pady=(0, 8))
-        tools.columnconfigure((0, 1, 2, 3), weight=1)
-
-        self.btn_diag = ttk.Button(tools, text="Diag", command=self._on_diagnostics)
-        self.btn_diag.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-
-        self.btn_tests = ttk.Button(tools, text="Tests",
-                                    command=lambda: threading.Thread(target=self._on_run_tests, daemon=True).start())
-        self.btn_tests.grid(row=0, column=1, sticky="ew", padx=4)
-
-        self.btn_clear_discord = ttk.Button(tools, text="Discord",
-                                            command=lambda: threading.Thread(target=self._on_clear_discord, daemon=True).start())
-        self.btn_clear_discord.grid(row=0, column=2, sticky="ew", padx=4)
-
-        self.btn_replace_fakes = ttk.Button(tools, text="Fakes",
-                                            command=self._on_replace_fakes)
-        self.btn_replace_fakes.grid(row=0, column=3, sticky="ew", padx=(4, 0))
-
-        # ---------- Log card (stretches) ----------
-        log_card = tk.Frame(main, bg=self.CARD)
-        log_card.grid(row=7, column=0, sticky="nsew")
-        log_card.rowconfigure(1, weight=1)
-        log_card.columnconfigure(0, weight=1)
-
-        tk.Label(log_card, text="Log", bg=self.CARD, fg=self.MUTED,
+        tk.Label(tab_tools, text="Updates", bg=self.BG, fg=self.MUTED,
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
-                                            padx=12, pady=(8, 2))
+                                            pady=(12, 4))
 
-        self.btn_log_toggle = tk.Label(log_card, text="\u25be Hide", bg=self.CARD,
-                                       fg=self.MUTED, font=("Segoe UI", 9), cursor="hand2")
-        self.btn_log_toggle.grid(row=0, column=1, sticky="e", padx=(8, 12), pady=(8, 2))
-        self.btn_log_toggle.bind("<Button-1>", lambda e: self._toggle_log())
+        self.btn_update_ipset = ttk.Button(
+            tab_tools, text="Update IPSet Lists",
+            command=lambda: threading.Thread(target=self._on_update_ipset, daemon=True).start())
+        self.btn_update_ipset.grid(row=1, column=0, sticky="ew", pady=3)
+
+        self.btn_update_hosts = ttk.Button(tab_tools, text="Update Hosts File",
+                                           command=self._on_update_hosts)
+        self.btn_update_hosts.grid(row=2, column=0, sticky="ew", pady=3)
+
+        self.btn_check_ver = ttk.Button(
+            tab_tools, text="Check Version",
+            command=lambda: threading.Thread(target=self._on_check_version, daemon=True).start())
+        self.btn_check_ver.grid(row=3, column=0, sticky="ew", pady=(3, 14))
+
+        # ---------- Tools tab: Utilities section ----------
+        tk.Label(tab_tools, text="Utilities", bg=self.BG, fg=self.MUTED,
+                 font=("Segoe UI", 9)).grid(row=4, column=0, sticky="w",
+                                            pady=(8, 4))
+
+        self.btn_diag = ttk.Button(tab_tools, text="Run Diagnostics",
+                                   command=self._on_diagnostics)
+        self.btn_diag.grid(row=5, column=0, sticky="ew", pady=3)
+
+        self.btn_tests = ttk.Button(
+            tab_tools, text="Run Tests",
+            command=lambda: threading.Thread(target=self._on_run_tests, daemon=True).start())
+        self.btn_tests.grid(row=6, column=0, sticky="ew", pady=3)
+
+        self.btn_clear_discord = ttk.Button(
+            tab_tools, text="Clear Discord Cache",
+            command=lambda: threading.Thread(target=self._on_clear_discord, daemon=True).start())
+        self.btn_clear_discord.grid(row=7, column=0, sticky="ew", pady=3)
+
+        self.btn_replace_fakes = ttk.Button(tab_tools, text="Replace Fakes",
+                                            command=self._on_replace_fakes)
+        self.btn_replace_fakes.grid(row=8, column=0, sticky="ew", pady=(3, 12))
+
+        # ---------- Log tab: console ----------
+        tab_log.columnconfigure(0, weight=1)
+        tab_log.rowconfigure(1, weight=1)
+
+        tk.Label(tab_log, text="Console", bg=self.BG, fg=self.MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
+                                            pady=(12, 4))
+
+        ttk.Button(tab_log, text="Clear", width=8,
+                   command=self._clear_log).grid(row=0, column=1, sticky="e")
 
         self.log_text = scrolledtext.ScrolledText(
-            log_card, wrap="word", state="disabled", height=5, width=30,
+            tab_log, wrap="word", state="disabled", height=5, width=30,
             bg=self.CARD_HI, fg=self.MUTED, insertbackground=self.FG,
             font=("Consolas", 9), relief="flat", padx=8, pady=6,
             highlightthickness=0)
-        self.log_text.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
+        self.log_text.grid(row=1, column=0, columnspan=2, sticky="nsew",
+                           pady=(4, 4))
         self.log_text.tag_config("ok", foreground=self.GREEN)
         self.log_text.tag_config("err", foreground=self.RED)
 
-    def _toggle_log(self):
-        """Collapse/expand the log panel so the window stays compact."""
-        self._log_expanded = not self._log_expanded
-        if self._log_expanded:
-            self.log_text.grid()
-            self.root.geometry(f"{self._win_w}x{self._win_h_full}")
-            self.root.minsize(self._win_w, self._win_h_full)
-            self.btn_log_toggle.config(text="\u25be Hide")
-        else:
-            area = max(self.log_text.winfo_height(), 40) + 8
-            if not hasattr(self, "_win_h_collapsed"):
-                self._win_h_collapsed = self._win_h_full - area
-            self.log_text.grid_remove()
-            self.root.geometry(f"{self._win_w}x{self._win_h_collapsed}")
-            self.root.minsize(self._win_w, self._win_h_collapsed)
-            self.btn_log_toggle.config(text="\u25b8 Show")
+    def _clear_log(self):
+        self.log_text.config(state="normal")
+        self.log_text.delete("1.0", "end")
+        self.log_text.config(state="disabled")
 
     # --------------------------------------------------------------------------
     # Logic
@@ -865,7 +875,7 @@ class ZapretApp:
             else:
                 self._log_err(result["output"])
         finally:
-            self.btn_update_ipset.config(state="normal", text="IPSet")
+            self.btn_update_ipset.config(state="normal", text="Update IPSet Lists")
             self._update_status_ui()
 
     def _on_update_hosts(self):
@@ -884,7 +894,7 @@ class ZapretApp:
                 subprocess.run(["notepad.exe", result["hosts_path"]], check=False)
                 subprocess.run(["explorer.exe", "/select,", result["hosts_path"]], check=False)
         finally:
-            self.btn_update_hosts.config(state="normal", text="Hosts")
+            self.btn_update_hosts.config(state="normal", text="Update Hosts File")
             self._update_status_ui()
 
     def _on_check_version(self):
@@ -906,7 +916,7 @@ class ZapretApp:
                     import webbrowser
                     webbrowser.open(result["download_url"])
         finally:
-            self.btn_check_ver.config(state="normal", text="Version")
+            self.btn_check_ver.config(state="normal", text="Check Version")
             self._update_status_ui()
 
     def _on_diagnostics(self):
