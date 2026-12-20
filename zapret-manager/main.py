@@ -135,8 +135,8 @@ class ZapretApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Zapret Manager")
-        self.root.geometry("400x640")
-        self.root.minsize(400, 640)
+        self.root.geometry("410x780")
+        self.root.minsize(410, 780)
         self.root.resizable(False, False)
 
         # Style
@@ -259,7 +259,7 @@ class ZapretApp:
 
         # ---------- Header: title + status pill ----------
         header = tk.Frame(main, bg=self.BG)
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         header.columnconfigure(0, weight=1)
 
         tk.Label(header, text="Zapret Manager", bg=self.BG, fg=self.FG,
@@ -271,7 +271,7 @@ class ZapretApp:
 
         # ---------- VPN power block ----------
         vpn_card = tk.Frame(main, bg=self.CARD)
-        vpn_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        vpn_card.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         vpn_card.columnconfigure(0, weight=1)
 
         self._power_state = "NOT_INSTALLED"
@@ -279,9 +279,9 @@ class ZapretApp:
         self._power_busy = False
         self._direct_mode = False
 
-        self.power_canvas = tk.Canvas(vpn_card, width=150, height=150,
+        self.power_canvas = tk.Canvas(vpn_card, width=118, height=118,
                                       bg=self.CARD, highlightthickness=0, bd=0)
-        self.power_canvas.grid(row=0, column=0, pady=(14, 2))
+        self.power_canvas.grid(row=0, column=0, pady=(8, 0))
         self.power_canvas.bind("<Button-1>", lambda e: self._on_power())
         self.power_canvas.bind("<Enter>", lambda e: self.power_canvas.configure(cursor="hand2"))
         self.power_canvas.bind("<Leave>", lambda e: self.power_canvas.configure(cursor=""))
@@ -296,28 +296,28 @@ class ZapretApp:
 
         self.val_windivert = tk.Label(vpn_card, text="WinDivert \u00b7 \u2026", bg=self.CARD,
                                       fg=self.MUTED, font=("Segoe UI", 8))
-        self.val_windivert.grid(row=3, column=0, pady=(4, 12))
+        self.val_windivert.grid(row=3, column=0, pady=(2, 8))
 
         self._draw_power()
         self._pulse_tick()
 
         # ---------- Strategy selector card ----------
         strat_card = tk.Frame(main, bg=self.CARD)
-        strat_card.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        strat_card.grid(row=2, column=0, sticky="ew", pady=(0, 6))
         strat_card.columnconfigure(0, weight=1)
 
         tk.Label(strat_card, text="Strategy", bg=self.CARD, fg=self.MUTED,
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
-                                            padx=12, pady=(8, 2))
+                                            padx=12, pady=(6, 2))
         self.combo_strategies = ttk.Combobox(strat_card, textvariable=self.selected_strategy,
                                              values=self.strategies, state="readonly")
-        self.combo_strategies.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        self.combo_strategies.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
         self.combo_strategies.bind("<<ComboboxSelected>>", lambda e: self._on_strategy_selected())
         _block_wheel(self.combo_strategies)
 
         # ---------- Settings card ----------
         cfg_card = tk.Frame(main, bg=self.CARD)
-        cfg_card.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        cfg_card.grid(row=3, column=0, sticky="ew", pady=(0, 6))
         cfg_card.columnconfigure(1, weight=1)
 
         self.game_mode = tk.StringVar(value="all")
@@ -327,14 +327,14 @@ class ZapretApp:
         # Game Filter row: label + animated toggle
         tk.Label(cfg_card, text="Game Filter", bg=self.CARD, fg=self.FG,
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
-                                            padx=(12, 8), pady=(10, 4))
+                                            padx=(12, 8), pady=(8, 3))
         self.tgl_game = ToggleSwitch(cfg_card, command=self._on_game_toggle,
                                      on_color=self.GREEN, bg=self.CARD)
-        self.tgl_game.grid(row=0, column=1, sticky="e", padx=(8, 12), pady=(10, 4))
+        self.tgl_game.grid(row=0, column=1, sticky="e", padx=(8, 12), pady=(8, 3))
 
         # Game filter details: mode + port ranges (indented sub-row)
         gf_row = tk.Frame(cfg_card, bg=self.CARD)
-        gf_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(24, 12), pady=(0, 6))
+        gf_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(24, 12), pady=(0, 4))
         gf_row.columnconfigure(3, weight=1)
 
         self.combo_gf_mode = ttk.Combobox(gf_row, textvariable=self.game_mode,
@@ -369,19 +369,19 @@ class ZapretApp:
         # YouTube WS row
         tk.Label(cfg_card, text="YouTube WS", bg=self.CARD, fg=self.FG,
                  font=("Segoe UI", 9)).grid(row=2, column=0, sticky="w",
-                                            padx=(12, 8), pady=6)
+                                            padx=(12, 8), pady=5)
         self.yt_mode = tk.StringVar(value="ws-disorder")
         yt_combo = ttk.Combobox(cfg_card, textvariable=self.yt_mode,
                                 values=["disabled", "ws-fake", "ws-disorder", "ws-disorder2"],
                                 state="readonly", width=15)
-        yt_combo.grid(row=2, column=1, sticky="e", padx=(8, 12), pady=6)
+        yt_combo.grid(row=2, column=1, sticky="e", padx=(8, 12), pady=5)
         yt_combo.bind("<<ComboboxSelected>>", lambda e: self._on_yt_mode_selected())
         _block_wheel(yt_combo)
 
         # Auto-update row
         tk.Label(cfg_card, text="Auto-Update Check", bg=self.CARD, fg=self.FG,
                  font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w",
-                                            padx=(12, 8), pady=(4, 10))
+                                            padx=(12, 8), pady=(4, 6))
         self.tgl_updates = ToggleSwitch(cfg_card, command=self._on_updates_toggle,
                                         on_color=self.ACCENT, bg=self.CARD)
         self.tgl_updates.grid(row=3, column=1, sticky="e", padx=(8, 12), pady=(4, 6))
@@ -389,32 +389,23 @@ class ZapretApp:
         # Autostart row — the app itself acts as the "service"
         tk.Label(cfg_card, text="Run at Startup", bg=self.CARD, fg=self.FG,
                  font=("Segoe UI", 9)).grid(row=4, column=0, sticky="w",
-                                            padx=(12, 8), pady=(0, 10))
+                                            padx=(12, 8), pady=(0, 8))
         self.tgl_autostart = ToggleSwitch(cfg_card, command=self._on_autostart_toggle,
                                           on_color=self.GREEN, bg=self.CARD)
-        self.tgl_autostart.grid(row=4, column=1, sticky="e", padx=(8, 12), pady=(0, 10))
+        self.tgl_autostart.grid(row=4, column=1, sticky="e", padx=(8, 12), pady=(0, 8))
 
         # ---------- Primary actions ----------
         act = tk.Frame(main, bg=self.BG)
-        act.grid(row=4, column=0, sticky="ew", pady=(0, 6))
-        act.columnconfigure((0, 1), weight=1)
-
-        self.btn_install = ttk.Button(act, text="Install Service",
-                                      style="Accent.TButton", command=self._on_install)
-        self.btn_install.grid(row=0, column=0, columnspan=2, sticky="ew", ipady=4,
-                              padx=(0, 5))
-
-        self.btn_remove = ttk.Button(act, text="Remove Services",
-                                     style="Danger.TButton", command=self._on_remove_services)
-        self.btn_remove.grid(row=1, column=0, sticky="ew", padx=(0, 5), pady=(6, 0))
+        act.grid(row=4, column=0, sticky="ew", pady=(0, 5))
+        act.columnconfigure(0, weight=1)
 
         self.btn_ipset = ttk.Button(act, text="Toggle IPSet",
                                     command=self._on_ipset_toggle)
-        self.btn_ipset.grid(row=1, column=1, sticky="ew", padx=(5, 0), pady=(6, 0))
+        self.btn_ipset.grid(row=0, column=0, sticky="ew")
 
         # ---------- Updates row ----------
         upd = tk.Frame(main, bg=self.BG)
-        upd.grid(row=5, column=0, sticky="ew", pady=(0, 6))
+        upd.grid(row=5, column=0, sticky="ew", pady=(0, 5))
         upd.columnconfigure((0, 1, 2), weight=1)
 
         self.btn_update_ipset = ttk.Button(upd, text="IPSet",
@@ -431,7 +422,7 @@ class ZapretApp:
 
         # ---------- Tools row ----------
         tools = tk.Frame(main, bg=self.BG)
-        tools.grid(row=6, column=0, sticky="ew", pady=(0, 10))
+        tools.grid(row=6, column=0, sticky="ew", pady=(0, 8))
         tools.columnconfigure((0, 1, 2, 3), weight=1)
 
         self.btn_diag = ttk.Button(tools, text="Diag", command=self._on_diagnostics)
@@ -460,7 +451,7 @@ class ZapretApp:
                                             padx=12, pady=(8, 2))
 
         self.log_text = scrolledtext.ScrolledText(
-            log_card, wrap="word", state="disabled",
+            log_card, wrap="word", state="disabled", height=5, width=30,
             bg=self.CARD_HI, fg=self.MUTED, insertbackground=self.FG,
             font=("Consolas", 9), relief="flat", padx=8, pady=6,
             highlightthickness=0)
@@ -529,8 +520,8 @@ class ZapretApp:
             c.delete("all")
         except tk.TclError:
             return
-        cx = cy = 75
-        r = 46
+        cx = cy = 59
+        r = 37
         color = self._state_color()
         if halo_r and halo_color:
             c.create_oval(cx - halo_r, cy - halo_r, cx + halo_r, cy + halo_r,
@@ -539,9 +530,9 @@ class ZapretApp:
         c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=self.CARD_HI, outline="")
         c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=color, width=4)
         # power icon: arc with gap at top + vertical line
-        c.create_arc(cx - 17, cy - 15, cx + 17, cy + 19, start=-60, extent=300,
+        c.create_arc(cx - 13, cy - 12, cx + 13, cy + 15, start=-60, extent=300,
                      style="arc", outline=color, width=4)
-        c.create_line(cx, cy - 27, cx, cy - 2, fill=color, width=4)
+        c.create_line(cx, cy - 22, cx, cy - 2, fill=color, width=4)
 
     def _pulse_tick(self):
         """Subtle pulsing halo while the service is running."""
@@ -554,7 +545,7 @@ class ZapretApp:
         if self._power_state == "RUNNING" and not self._power_busy:
             self._pulse_phase += 0.08
             s = 0.5 + 0.5 * math.sin(self._pulse_phase)
-            halo_r = 52 + int(6 * s)
+            halo_r = 41 + int(5 * s)
             halo_color = self._blend(self.BG, self.GREEN, 0.10 + 0.30 * s)
             self._draw_power(halo_r=halo_r, halo_color=halo_color)
         self.root.after(50, self._pulse_tick)
@@ -700,26 +691,6 @@ class ZapretApp:
     # Handlers
     # --------------------------------------------------------------------------
 
-    def _on_install(self):
-        if not self.selected_strategy.get():
-            messagebox.showwarning("Zapret Manager", "Select a strategy first.")
-            return
-
-        self.btn_install.config(state="disabled", text="Installing...")
-        self.root.update_idletasks()
-
-        try:
-            result = backend.install_service(self.zapret_dir, self.selected_strategy.get())
-            self._log(f"Install {self.selected_strategy.get()}:")
-            self._log(result["output"])
-            if result["ok"]:
-                self._log_ok("Service installed successfully.")
-            else:
-                self._log_err("Installation failed. Check log above.")
-        finally:
-            self.btn_install.config(state="normal", text="Install Service")
-            self._update_status_ui()
-
     def _on_strategy_selected(self):
         """Strategy picked from the list: switch to it automatically, no prompts."""
         bat = self.selected_strategy.get()
@@ -750,21 +721,6 @@ class ZapretApp:
         else:
             self._log_err(res.get("output", "") or "Strategy switch failed.")
         self._update_status_ui()
-
-    def _on_remove_services(self):
-        if not messagebox.askyesno("Zapret Manager", "Remove zapret and WinDivert services? This will stop traffic interception."):
-            return
-
-        self.btn_remove.config(state="disabled", text="Removing...")
-        self.root.update_idletasks()
-        try:
-            result = backend.remove_services()
-            self._log("Remove Services:")
-            self._log(result["output"])
-            self._log_ok("Services removed.")
-        finally:
-            self.btn_remove.config(state="normal", text="Remove Services")
-            self._update_status_ui()
 
     # ------------------------------------------------------------------
     # Settings card handlers (Game Filter / YouTube WS / Auto-Update)
