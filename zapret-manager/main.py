@@ -38,6 +38,18 @@ def _block_wheel(widget):
         widget.bind(seq, lambda e: "break", add=True)
 
 
+def _no_select_highlight(combo):
+    """ttk Combobox selects all text after a dropdown pick; clear it so the
+    value doesn't look highlighted/copied."""
+    def _clear(_e=None):
+        try:
+            combo.selection_clear()
+        except tk.TclError:
+            pass
+    combo.bind("<<ComboboxSelected>>", _clear, add=True)
+    combo.bind("<FocusIn>", lambda e: combo.after_idle(_clear), add=True)
+
+
 class ToggleSwitch(tk.Canvas):
     """Minimal dark toggle switch with a smooth slide animation."""
 
@@ -314,6 +326,7 @@ class ZapretApp:
         self.combo_strategies.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
         self.combo_strategies.bind("<<ComboboxSelected>>", lambda e: self._on_strategy_selected())
         _block_wheel(self.combo_strategies)
+        _no_select_highlight(self.combo_strategies)
 
         # ---------- Settings card ----------
         cfg_card = tk.Frame(main, bg=self.CARD)
@@ -343,6 +356,7 @@ class ZapretApp:
         self.combo_gf_mode.grid(row=0, column=0, sticky="w")
         self.combo_gf_mode.bind("<<ComboboxSelected>>", lambda e: self._save_game_filter())
         _block_wheel(self.combo_gf_mode)
+        _no_select_highlight(self.combo_gf_mode)
 
         tk.Label(gf_row, text="TCP", bg=self.CARD, fg=self.MUTED,
                  font=("Segoe UI", 8)).grid(row=0, column=1, padx=(10, 4))
@@ -377,6 +391,7 @@ class ZapretApp:
         yt_combo.grid(row=2, column=1, sticky="e", padx=(8, 12), pady=5)
         yt_combo.bind("<<ComboboxSelected>>", lambda e: self._on_yt_mode_selected())
         _block_wheel(yt_combo)
+        _no_select_highlight(yt_combo)
 
         # Auto-update row
         tk.Label(cfg_card, text="Auto-Update Check", bg=self.CARD, fg=self.FG,
@@ -920,11 +935,13 @@ class ZapretApp:
         combo_discord = ttk.Combobox(win, values=[f["name"] for f in fakes], state="readonly")
         combo_discord.grid(row=1, column=0, padx=10, pady=(0, 10), sticky="ew")
         _block_wheel(combo_discord)
+        _no_select_highlight(combo_discord)
 
         ttk.Label(win, text="Replace ACTIVE_GAME_UDP.bin").grid(row=2, column=0, padx=10, pady=(0, 0), sticky="w")
         combo_game = ttk.Combobox(win, values=[f["name"] for f in fakes], state="readonly")
         combo_game.grid(row=3, column=0, padx=10, pady=(0, 10), sticky="ew")
         _block_wheel(combo_game)
+        _no_select_highlight(combo_game)
 
         ttk.Button(win, text="Replace", command=lambda: self._do_replace(win, fakes, combo_discord, combo_game)).grid(
             row=4, column=0, padx=10, pady=(0, 10), sticky="ew"
