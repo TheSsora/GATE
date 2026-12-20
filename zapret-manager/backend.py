@@ -397,6 +397,12 @@ def _resolve_bat_args(zapret_dir: Path, bat_name: str, game_filter: dict, yt_mod
                 continue
 
         if capture:
+            # Skip blank lines inside a continued command block.
+            # (cmd's `for /f` in service.bat skips them automatically;
+            # without this, parsing stops at the first blank line and
+            # winws2 gets almost no rules.)
+            if not line.strip():
+                continue
             continued = line.endswith("^")
             if continued:
                 line = line[:-1]
@@ -597,21 +603,43 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
     # Unescape quotes for direct CreateProcess (they were escaped for sc binPath)
     args = parsed_args.replace('\\"', '"')
     cmd = f'"{exe}" {args}'
+
+    # Capture winws2 output to a log file for diagnostics
+    log_path = Path(__file__).resolve().parent / "winws2_direct.log"
+    try:
+        log_file = open(log_path, "w", encoding="utf-8", errors="replace")
+    except OSError:
+        log_file = None
     try:
         subprocess.Popen(
             cmd,
             cwd=str(_bin(zapret_dir)),
+            stdout=log_file if log_file else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT if log_file else subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except OSError as e:
+        if log_file:
+            log_file.close()
         return {"ok": "0", "output": f"Failed to start winws2.exe: {e}"}
 
     # Give it a moment and verify the process is alive
-    time.sleep(1.0)
+    time.sleep(1.5)
     r = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
     if "winws2.exe" in r.stdout.lower():
-        return {"ok": "1", "output": f"{bat_name} started directly (no service)."}
-    return {"ok": "0", "output": "winws2.exe exited immediately \u2014 check the strategy arguments."}
+        return {"ok": "1", "output": f"{bat_name} started directly (no service). Log: {log_path.name}"}
+
+    # Process died — surface the captured output to help debugging
+    tail = ""
+    if log_file:
+        try:
+            log_file.close()
+            content = log_path.read_text(encoding="utf-8", errors="replace").strip()
+            if content:
+                tail = ": " + content[-300:]
+        except OSError:
+            pass
+    return {"ok": "0", "output": f"winws2.exe exited immediately{tail} — check the strategy arguments."}
 
 
 def stop_strategy_direct() -> dict[str, str]:
