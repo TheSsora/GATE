@@ -152,6 +152,12 @@ class ZapretApp:
         self.root.minsize(self._win_w, self._win_h_full)
         self.root.resizable(False, False)
 
+        # Borderless modern look: custom title bar in the header (drag + close)
+        self.root.overrideredirect(True)
+        self.root.configure(highlightthickness=1,
+                            highlightbackground="#2a2d37",
+                            highlightcolor="#2a2d37")
+
         # Style
         self.style = ttk.Style()
         try:
@@ -259,17 +265,30 @@ class ZapretApp:
         main.grid(sticky="nsew", padx=16, pady=(14, 12))
         main.columnconfigure(0, weight=1)
 
-        # ---------- Header: title + status pill ----------
+        # ---------- Header: custom title bar (drag area + close) ----------
         header = tk.Frame(main, bg=self.BG)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         header.columnconfigure(0, weight=1)
 
-        tk.Label(header, text="Zapret Manager", bg=self.BG, fg=self.FG,
-                 font=("Segoe UI", 15, "bold")).grid(row=0, column=0, sticky="w")
+        self.title_lbl = tk.Label(header, text="Zapret Manager", bg=self.BG, fg=self.FG,
+                                  font=("Segoe UI", 15, "bold"))
+        self.title_lbl.grid(row=0, column=0, sticky="w")
 
         self.pill = tk.Label(header, text=" \u25cf checking\u2026 ", bg=self.CARD_HI,
                              fg=self.MUTED, font=("Segoe UI", 9), padx=8, pady=3)
-        self.pill.grid(row=0, column=1, sticky="e")
+        self.pill.grid(row=0, column=1, sticky="e", padx=(0, 10))
+
+        close_lbl = tk.Label(header, text="\u2715", bg=self.BG, fg=self.MUTED,
+                             font=("Segoe UI", 11), cursor="hand2")
+        close_lbl.grid(row=0, column=2, sticky="e")
+        close_lbl.bind("<Button-1>", lambda e: self.root.destroy())
+        close_lbl.bind("<Enter>", lambda e: close_lbl.config(fg=self.RED))
+        close_lbl.bind("<Leave>", lambda e: close_lbl.config(fg=self.MUTED))
+
+        # Drag the borderless window by its header
+        for w in (header, self.title_lbl, self.pill):
+            w.bind("<Button-1>", self._drag_start)
+            w.bind("<B1-Motion>", self._drag_move)
 
         # ---------- VPN power block ----------
         vpn_card = tk.Frame(main, bg=self.CARD)
@@ -547,6 +566,17 @@ class ZapretApp:
             win.lift()
         else:
             win.withdraw()
+
+    # ------------------------------------------------------------------
+    # Borderless window dragging (custom title bar)
+    # ------------------------------------------------------------------
+    def _drag_start(self, event):
+        self._drag_off = (event.x_root - self.root.winfo_rootx(),
+                          event.y_root - self.root.winfo_rooty())
+
+    def _drag_move(self, event):
+        ox, oy = getattr(self, "_drag_off", (0, 0))
+        self.root.geometry(f"+{event.x_root - ox}+{event.y_root - oy}")
 
     def _clear_log(self):
         self.log_text.config(state="normal")
