@@ -18,6 +18,110 @@ import backend
 
 
 # ---------------------------------------------------------------------------
+# Small animated toggle switch widget (VPN-style)
+# ---------------------------------------------------------------------------
+
+def _blend_color(c1: str, c2: str, t: float) -> str:
+    """Linearly blend two #rrggbb colors, t in [0, 1]."""
+    r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+    r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+    return "#%02x%02x%02x" % (
+        round(r1 + (r2 - r1) * t),
+        round(g1 + (g2 - g1) * t),
+        round(b1 + (b2 - b1) * t),
+    )
+
+
+class ToggleSwitch(tk.Canvas):
+    """Minimal dark toggle switch with a smooth slide animation."""
+
+    OFF_TRACK = "#3a3e4a"
+    KNOB_OFF  = "#8b90a0"
+    KNOB_ON   = "#ffffff"
+
+    def __init__(self, master, command=None, on_color="#3ddc84",
+                 bg="#20222a", width=46, height=24, **kwargs):
+        super().__init__(master, width=width, height=height, bg=bg,
+                         highlightthickness=0, bd=0, **kwargs)
+        self._cw, self._ch = width, height
+        self.on_color = on_color
+        self.command = command
+        self.value = False
+        self._pos = 0.0            # animated position 0..1
+        self._anim_job = None
+        self.configure(cursor="hand2")
+        self.bind("<Button-1>", lambda e: self.toggle())
+        self._draw()
+
+    def set(self, value):
+        """Sync state without firing the command (used by status refresh)."""
+        value = bool(value)
+        if value == self.value:
+            return
+        self.value = value
+        self._animate(1.0 if value else 0.0)
+
+    def toggle(self):
+        self.value = not self.value
+        self._animate(1.0 if self.value else 0.0)
+        if self.command:
+            try:
+                self.command(self.value)
+            except Exception:
+                pass
+
+    def _animate(self, target):
+        if self._anim_job:
+            self.after_cancel(self._anim_job)
+            self._anim_job = None
+
+        def step():
+            diff = target - self._pos
+            if abs(diff) < 0.08:
+                self._pos = target
+                self._draw()
+                self._anim_job = None
+                return
+            # ease-out slide
+            self._pos += diff * 0.35
+            self._draw()
+            self._anim_job = self.after(16, step)
+
+        step()
+
+    def _stadium(self, x0, y0, x1, y1, r):
+        """Smooth polygon approximating a rounded rectangle (pill)."""
+        import math
+        pts = []
+        corners = [(x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0),
+                   (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)]
+        for cx, cy, start in corners:
+            for i in range(6):
+                a = math.radians(start + i * (90 / 5))
+                pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+        return pts
+
+    def _draw(self):
+        self.delete("all")
+        w, h = self._cw, self._ch
+        pad = 1
+        t = self._pos
+        track = _blend_color(self.OFF_TRACK, self.on_color, t)
+        knob = _blend_color(self.KNOB_OFF, self.KNOB_ON, t)
+        r = h / 2 - pad
+        # track (pill)
+        self.create_polygon(self._stadium(pad, pad, w - pad, h - 1 - pad, r),
+                            smooth=True, fill=track, outline="")
+        # knob
+        kr = r - 3
+        kx0, kx1 = pad + r, w - pad - r
+        kx = kx0 + (kx1 - kx0) * t
+        cy = h / 2 - 0.5
+        self.create_oval(kx - kr, cy - kr, kx + kr, cy + kr,
+                         fill=knob, outline="")
+
+
+# ---------------------------------------------------------------------------
 # Main Application
 # ---------------------------------------------------------------------------
 
@@ -42,9 +146,6 @@ class ZapretApp:
         # State (init first)
         self.strategies = []
         self.selected_strategy = tk.StringVar(value="")
-        self.chk_game_enabled = tk.BooleanVar()
-        self.chk_updates = tk.BooleanVar()
-        self.yt_mode = tk.StringVar(value="ws-disorder")
 
         # UI build
         self._setup_theme()
@@ -208,27 +309,69 @@ class ZapretApp:
         cfg_card.grid(row=3, column=0, sticky="ew", pady=(0, 10))
         cfg_card.columnconfigure(1, weight=1)
 
-        self.chk_game = ttk.Checkbutton(cfg_card, text="Game Filter",
-                                        variable=self.chk_game_enabled,
-                                        style="Dark.TCheckbutton")
-        self.chk_game.grid(row=0, column=0, sticky="w", padx=(12, 8), pady=(8, 4))
         self.game_mode = tk.StringVar(value="all")
         self.entry_game_tcp = tk.StringVar(value="1024-65535")
         self.entry_game_udp = tk.StringVar(value="1024-65535")
 
-        tk.Label(cfg_card, text="YouTube WS", bg=self.CARD, fg=self.MUTED,
-                 font=("Segoe UI", 9)).grid(row=1, column=0, sticky="w",
-                                            padx=(12, 8), pady=4)
+        # Game Filter row: label + animated toggle
+        tk.Label(cfg_card, text="Game Filter", bg=self.CARD, fg=self.FG,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w",
+                                            padx=(12, 8), pady=(10, 4))
+        self.tgl_game = ToggleSwitch(cfg_card, command=self._on_game_toggle,
+                                     on_color=self.GREEN, bg=self.CARD)
+        self.tgl_game.grid(row=0, column=1, sticky="e", padx=(8, 12), pady=(10, 4))
+
+        # Game filter details: mode + port ranges (indented sub-row)
+        gf_row = tk.Frame(cfg_card, bg=self.CARD)
+        gf_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(24, 12), pady=(0, 6))
+        gf_row.columnconfigure(3, weight=1)
+
+        self.combo_gf_mode = ttk.Combobox(gf_row, textvariable=self.game_mode,
+                                          values=["all", "tcp", "udp"],
+                                          state="disabled", width=5)
+        self.combo_gf_mode.grid(row=0, column=0, sticky="w")
+        self.combo_gf_mode.bind("<<ComboboxSelected>>", lambda e: self._save_game_filter())
+
+        tk.Label(gf_row, text="TCP", bg=self.CARD, fg=self.MUTED,
+                 font=("Segoe UI", 8)).grid(row=0, column=1, padx=(10, 4))
+        self.entry_tcp = tk.Entry(gf_row, textvariable=self.entry_game_tcp,
+                                  width=11, bg=self.BG, fg=self.MUTED,
+                                  insertbackground=self.FG, relief="flat",
+                                  font=("Consolas", 9), justify="center",
+                                  disabledbackground=self.CARD)
+        self.entry_tcp.grid(row=0, column=2)
+
+        tk.Label(gf_row, text="UDP", bg=self.CARD, fg=self.MUTED,
+                 font=("Segoe UI", 8)).grid(row=0, column=3, padx=(10, 4), sticky="e")
+        self.entry_udp = tk.Entry(gf_row, textvariable=self.entry_game_udp,
+                                  width=11, bg=self.BG, fg=self.MUTED,
+                                  insertbackground=self.FG, relief="flat",
+                                  font=("Consolas", 9), justify="center",
+                                  disabledbackground=self.CARD)
+        self.entry_udp.grid(row=0, column=4, sticky="e")
+
+        for ent, which in ((self.entry_tcp, "tcp"), (self.entry_udp, "udp")):
+            ent.bind("<Return>", lambda e, w=which: self._on_port_commit(w))
+            ent.bind("<FocusOut>", lambda e, w=which: self._on_port_commit(w))
+
+        # YouTube WS row
+        tk.Label(cfg_card, text="YouTube WS", bg=self.CARD, fg=self.FG,
+                 font=("Segoe UI", 9)).grid(row=2, column=0, sticky="w",
+                                            padx=(12, 8), pady=6)
         self.yt_mode = tk.StringVar(value="ws-disorder")
         yt_combo = ttk.Combobox(cfg_card, textvariable=self.yt_mode,
                                 values=["disabled", "ws-fake", "ws-disorder", "ws-disorder2"],
-                                state="readonly", width=17)
-        yt_combo.grid(row=1, column=1, sticky="e", padx=(8, 12), pady=4)
+                                state="readonly", width=15)
+        yt_combo.grid(row=2, column=1, sticky="e", padx=(8, 12), pady=6)
+        yt_combo.bind("<<ComboboxSelected>>", lambda e: self._on_yt_mode_selected())
 
-        self.chk_updates_check = ttk.Checkbutton(cfg_card, text="Auto-Update Check",
-                                                 variable=self.chk_updates,
-                                                 style="Dark.TCheckbutton")
-        self.chk_updates_check.grid(row=2, column=0, sticky="w", padx=(12, 8), pady=(4, 8))
+        # Auto-update row
+        tk.Label(cfg_card, text="Auto-Update Check", bg=self.CARD, fg=self.FG,
+                 font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w",
+                                            padx=(12, 8), pady=(4, 10))
+        self.tgl_updates = ToggleSwitch(cfg_card, command=self._on_updates_toggle,
+                                        on_color=self.ACCENT, bg=self.CARD)
+        self.tgl_updates.grid(row=3, column=1, sticky="e", padx=(8, 12), pady=(4, 10))
 
         # ---------- Primary actions ----------
         act = tk.Frame(main, bg=self.BG)
@@ -507,16 +650,24 @@ class ZapretApp:
         else:
             self.pill.config(text=" \u25cf stopped ", fg=self.MUTED, bg=self.CARD_HI)
 
-        # Update config UI to match current state
+        # Update config UI to match current state (skip while user edits ports)
+        focused = self.root.focus_get()
+        editing_ports = focused in (getattr(self, "entry_tcp", None),
+                                    getattr(self, "entry_udp", None))
         gf = backend.get_game_filter(self.zapret_dir)
-        self.chk_game_enabled.set(gf["mode"] != "disabled")
-        self.entry_game_tcp.set(gf["tcp_range"])
-        self.entry_game_udp.set(gf["udp_range"])
+        game_on = gf["mode"] != "disabled"
+        self.tgl_game.set(game_on)
+        if hasattr(self, "combo_gf_mode"):
+            self._set_gf_controls_state(game_on)
+            if not editing_ports:
+                self.entry_game_tcp.set(gf["tcp_range"])
+                self.entry_game_udp.set(gf["udp_range"])
 
-        self.chk_updates.set(backend.get_check_updates(self.zapret_dir))
+        self.tgl_updates.set(backend.get_check_updates(self.zapret_dir))
 
         yt = backend.get_youtube_ws_mode(self.zapret_dir)
-        self.yt_mode.set(yt)
+        if not getattr(self, "_yt_changing", False):
+            self.yt_mode.set(yt)
 
     def _on_refresh(self):
         self._update_status_ui()
@@ -591,11 +742,70 @@ class ZapretApp:
             self.btn_remove.config(state="normal", text="Remove Services")
             self._update_status_ui()
 
-    def _on_game_check_toggle(self, event):
-        # Enable controls only if checked
-        enabled = self.chk_game_enabled.get()
-        # We don't have direct entry references stored, so rebuild controls when needed
-        pass
+    # ------------------------------------------------------------------
+    # Settings card handlers (Game Filter / YouTube WS / Auto-Update)
+    # ------------------------------------------------------------------
+
+    def _set_gf_controls_state(self, enabled: bool):
+        state = "normal" if enabled else "disabled"
+        fg = self.FG if enabled else self.MUTED
+        self.combo_gf_mode.config(state="readonly" if enabled else "disabled")
+        for ent in (self.entry_tcp, self.entry_udp):
+            ent.config(state=state, disabledforeground=self.MUTED, foreground=fg)
+
+    def _on_game_toggle(self, on: bool):
+        self._set_gf_controls_state(on)
+        self._save_game_filter()
+
+    def _save_game_filter(self):
+        mode = self.game_mode.get() if self.tgl_game.value else "disabled"
+        try:
+            backend.save_game_filter(self.zapret_dir, mode,
+                                     self.entry_game_tcp.get().strip(),
+                                     self.entry_game_udp.get().strip())
+            if mode == "disabled":
+                self._log_ok("Game filter disabled.")
+            else:
+                self._log_ok(f"Game filter saved ({mode}, applies on next start).")
+        except OSError as e:
+            self._log_err(f"Failed to save game filter: {e}")
+
+    def _on_port_commit(self, which: str):
+        var = self.entry_game_tcp if which == "tcp" else self.entry_game_udp
+        val = var.get().strip()
+        gf = backend.get_game_filter(self.zapret_dir)
+        saved = gf[f"{which}_range"]
+        if not backend._validate_port_range(val):
+            var.set(saved)
+            self._log_err(f"Invalid {which.upper()} port range, reverted to {saved}.")
+            return
+        if val == saved:
+            return
+        # Persist immediately (mode stays as-is; disabled filter just stores values)
+        mode = self.game_mode.get() if self.tgl_game.value else "disabled"
+        tcp = self.entry_game_tcp.get().strip()
+        udp = self.entry_game_udp.get().strip()
+        try:
+            backend.save_game_filter(self.zapret_dir, mode, tcp, udp)
+            self._log_ok(f"{which.upper()} range saved: {val}")
+        except OSError as e:
+            self._log_err(f"Failed to save port range: {e}")
+
+    def _on_yt_mode_selected(self):
+        mode = self.yt_mode.get()
+        try:
+            backend.save_youtube_ws_mode(self.zapret_dir, mode)
+            self._log_ok(f"YouTube WS mode: {mode} (applies on next start).")
+        except OSError as e:
+            self._log_err(f"Failed to save YouTube WS mode: {e}")
+
+    def _on_updates_toggle(self, on: bool):
+        try:
+            backend.set_check_updates(self.zapret_dir, on)
+            self._log_ok("Auto-update check enabled." if on
+                         else "Auto-update check disabled.")
+        except OSError as e:
+            self._log_err(f"Failed to update auto-update setting: {e}")
 
     def _on_ipset_toggle(self):
         status_before = backend.get_ipset_status(self.zapret_dir)
