@@ -184,6 +184,11 @@ class ZapretApp:
         self._build_ui()
         self._create_tools_win()
 
+        # Borderless windows have no taskbar button by default: register one
+        # so the minimized window can be restored from the taskbar
+        self.root.after(300, self._register_taskbar_button)
+        self.root.bind("<Map>", self._on_root_map)
+
         # Refresh strategies and update combo after UI created
         self.strategies = backend.list_strategies(self.zapret_dir)
         self.selected_strategy.set(self.strategies[0] if self.strategies else "")
@@ -342,9 +347,16 @@ class ZapretApp:
                              fg=self.MUTED, font=("Segoe UI", 9), padx=8, pady=3)
         self.pill.grid(row=0, column=1, sticky="e", padx=(0, 10))
 
+        min_lbl = tk.Label(header, text="\u2013", bg=self.BG, fg=self.MUTED,
+                           font=("Segoe UI", 12, "bold"), cursor="hand2")
+        min_lbl.grid(row=0, column=2, sticky="e", padx=(0, 14))
+        min_lbl.bind("<Button-1>", lambda e: self._minimize_app())
+        min_lbl.bind("<Enter>", lambda e: min_lbl.config(fg=self.FG))
+        min_lbl.bind("<Leave>", lambda e: min_lbl.config(fg=self.MUTED))
+
         close_lbl = tk.Label(header, text="\u2715", bg=self.BG, fg=self.MUTED,
                              font=("Segoe UI", 11), cursor="hand2")
-        close_lbl.grid(row=0, column=2, sticky="e")
+        close_lbl.grid(row=0, column=3, sticky="e")
         close_lbl.bind("<Button-1>", lambda e: self.root.destroy())
         close_lbl.bind("<Enter>", lambda e: close_lbl.config(fg=self.RED))
         close_lbl.bind("<Leave>", lambda e: close_lbl.config(fg=self.MUTED))
@@ -630,6 +642,42 @@ class ZapretApp:
             win.lift()
         else:
             win.withdraw()
+
+    # ------------------------------------------------------------------
+    # Minimize / restore (borderless window + attached tools panel)
+    # ------------------------------------------------------------------
+    def _register_taskbar_button(self):
+        """Force a taskbar button for the borderless window (Windows only)."""
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            GWL_EXSTYLE = -20
+            WS_EX_APPWINDOW = 0x00040000
+            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_APPWINDOW)
+        except Exception:
+            pass
+
+    def _minimize_app(self):
+        """Minimize the app to the taskbar (tools panel hides with it)."""
+        self._tools_was_open = False
+        win = getattr(self, "_tools_win", None)
+        if win and win.winfo_exists() and win.state() != "withdrawn":
+            self._tools_was_open = True
+            win.withdraw()
+        self.root.iconify()
+
+    def _on_root_map(self, event=None):
+        """When the window is restored from the taskbar, bring the tools
+        panel back if it was open before minimizing."""
+        if not getattr(self, "_tools_was_open", False):
+            return
+        self._tools_was_open = False
+        win = getattr(self, "_tools_win", None)
+        if win and win.winfo_exists():
+            self.root.after(80, lambda: (self._place_tools_win(),
+                                         win.deiconify(), win.lift()))
 
     # ------------------------------------------------------------------
     # Borderless window dragging (custom title bar)
