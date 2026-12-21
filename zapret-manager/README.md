@@ -1,6 +1,8 @@
 # Zapret Manager
 
-Лёгкий GUI-менеджер для `zapret-discord-youtube` в стиле VPN-приложений: тёмный интерфейс без рамок Windows, кнопка питания для запуска стратегии и панель инструментов Zapret Tools.
+Лёгкий GUI-менеджер для [zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) в стиле VPN-приложений: тёмный интерфейс без рамок Windows, кнопка питания для запуска стратегии и панель инструментов Zapret Tools.
+
+Ядро (bat-стратегии, `winws2.exe`, списки, lua) при первом запуске автоматически скачивается из [релизов форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и устанавливается в `%LOCALAPPDATA%\GATE\core`. Если рядом с репозиторием лежит папка `zapret-discord-youtube` (dev-режим), используется она.
 
 ## Особенности
 
@@ -29,4 +31,4 @@ zapret-manager/
 └── README.md
 ```
 
-`zapret-discord-youtube` не изменяется и не модифицируется.
+Установленное ядро изменяется только в runtime-режиме (обновление списков и т.п.); сам менеджер его не модифицирует. Логи и служебные файлы хранятся в `%LOCALAPPDATA%\GATE\`.

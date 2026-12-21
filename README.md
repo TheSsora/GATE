@@ -1,8 +1,8 @@
-# GATE — Zapret Manager + zapret-discord-youtube
+# GATE — Zapret Manager
 
-**Zapret Manager** — это лёгкий GUI-менеджер (Python/Tkinter) в стиле VPN-приложений для управления обходом DPI/блокировок [zapret-discord-youtube](zapret-discord-youtube). Одна кнопка питания — и выбранная стратегия запущена; при следующем входе Windows она поднимется автоматически.
+**Zapret Manager** — это лёгкий GUI-менеджер (Python/Tkinter) в стиле VPN-приложений для управления обходом DPI/блокировок [zapret](https://github.com/bol-van/zapret) (Discord, YouTube и др.). Одна кнопка питания — и выбранная стратегия запущена; при следующем входе Windows она поднимется автоматически.
 
-> Сам по себе менеджер — оболочка: всю работу выполняет [`zapret-discord-youtube`](zapret-discord-youtube) (бинарник `winws2.exe`, bat-стратегии, IP-списки, lua-скрипты). Поэтому оба проекта идут в комплекте.
+> Менеджер — оболочка: всю работу выполняет ядро [zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) (бинарник `winws2.exe`, bat-стратегии, IP-списки, lua-скрипты). Ядро **больше не хранится в этом репозитории** — оно автоматически скачивается при первом запуске из [релизов форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и устанавливается в `%LOCALAPPDATA%\GATE\core`.
 
 ## Что умеет Zapret Manager
 
@@ -31,17 +31,19 @@
 
 ```
 GATE/
-├── zapret-manager/          # GUI-менеджер (main.py + backend.py)
-│   └── README.md            # подробная документация менеджера
-└── zapret-discord-youtube/  # целевое приложение: bat-стратегии, bin/, lists/, lua/
+└── zapret-manager/          # GUI-менеджер (main.py + backend.py)
+    └── README.md            # подробная документация менеджера
 ```
+
+Ядро `zapret-discord-youtube` поставляется отдельным архивом в релизах [форка](https://github.com/TheSsora/zapret-discord-youtube).
 
 ## Запуск
 
 1. Установите Python 3.8+ (tkinter входит в стандартную поставку)
 2. Запустите `zapret-manager/zapret-manager.bat` или `python zapret-manager/main.py`
-3. Подтвердите запрос прав администратора (UAC) — без них управление процессами обхода работает некорректно
+3. При первом запуске менеджер скачает ядро с GitHub (окно установки с прогрессом) и установит его в `%LOCALAPPDATA%\GATE\core`
+4. Подтвердите запрос прав администратора (UAC) — без них управление процессами обхода работает некорректно
 
 ## Как это работает
 
-Менеджер читает bat-стратегии из `zapret-discord-youtube`, извлекает аргументы запуска `winws2.exe`, подставляет текущие настройки (Game Filter, YouTube WS) и запускает процесс напрямую — по той же логике, что и оригинальный `service.bat`, но без установки службы. Роль «службы» выполняет сам менеджер в автозагрузке: он стартует с Windows и автоматически возобновляет последнюю использованную стратегию.
+При первом запуске менеджер скачивает `gate-core.zip` из последнего релиза [форка zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) и распаковывает его в `%LOCALAPPDATA%\GATE\core` (в dev-режиме, если рядом лежит папка `zapret-discord-youtube`, приоритет у неё). Далее менеджер читает bat-стратегии, извлекает аргументы запуска `winws2.exe`, подставляет текущие настройки (Game Filter, YouTube WS) и запускает процесс напрямую — по той же логике, что и оригинальный `service.bat`, но без установки службы. Роль «службы» выполняет сам менеджер в автозагрузке: он стартует с Windows и автоматически возобновляет последнюю использованную стратегию.

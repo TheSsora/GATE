@@ -2,3 +2,5 @@ acl-backup-*
 acl-report-*
 *.zip
 __pycache__/
+zapret-discord-youtube/
+zapret-manager/winws2_direct.log
