@@ -58,3 +58,4 @@ localizeapi.com
 klipy.com
 live-video.net
 googlevideo.com
+cli.github.com

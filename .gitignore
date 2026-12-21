@@ -1,2 +1,4 @@
 acl-backup-*
 acl-report-*
+*.zip
+__pycache__/

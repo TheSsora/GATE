@@ -173,6 +173,14 @@ class ZapretApp:
 
         # UI build
         self._setup_theme()
+
+        # First run: install the zapret core before building the UI
+        if not backend.core_installed():
+            if not self._install_core_wizard():
+                self.root.destroy()
+                return
+            self.zapret_dir = backend.get_zapret_dir()
+
         self._build_ui()
         self._create_tools_win()
 
@@ -188,6 +196,62 @@ class ZapretApp:
         # App-as-service: if autostart is enabled, launch the last strategy
         if backend.get_autostart():
             self.root.after(1200, self._auto_start_last)
+
+    # ------------------------------------------------------------------
+    # First-run core installer wizard
+    # ------------------------------------------------------------------
+    def _install_core_wizard(self) -> bool:
+        """Download the zapret core from GitHub on first run.
+        Returns True when the core is ready."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("GATE Setup")
+        dlg.configure(bg=self.BG)
+        dlg.resizable(False, False)
+        dlg.attributes("-topmost", True)
+
+        w, h = 400, 180
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(x, 0)}+{max(y, 0)}")
+
+        tk.Label(dlg, text="First run setup", bg=self.BG, fg=self.FG,
+                 font=("Segoe UI", 11, "bold")).pack(pady=(20, 2))
+        tk.Label(dlg, text="Downloading zapret core\u2026", bg=self.BG,
+                 fg=self.MUTED, font=("Segoe UI", 9)).pack()
+
+        try:
+            self.style.configure("Horizontal.TProgressbar",
+                                 background=self.ACCENT,
+                                 troughcolor=self.CARD_HI,
+                                 bordercolor=self.BG,
+                                 lightcolor=self.ACCENT,
+                                 darkcolor=self.ACCENT)
+        except tk.TclError:
+            pass
+        bar = ttk.Progressbar(dlg, length=330, mode="determinate", maximum=100)
+        bar.pack(pady=(14, 8))
+
+        status = tk.Label(dlg, text="Connecting to GitHub\u2026", bg=self.BG,
+                          fg=self.MUTED, font=("Segoe UI", 8))
+        status.pack()
+
+        def progress(percent, text):
+            if percent >= 0:
+                bar["value"] = percent
+            status.config(text=text)
+            self.root.update_idletasks()
+
+        result = backend.download_core(progress_cb=progress)
+        dlg.destroy()
+
+        if not result["ok"]:
+            messagebox.showerror(
+                "GATE \u2014 Setup failed",
+                "Could not download the zapret core:\n\n"
+                f"{result['output']}\n\n"
+                "Check your internet connection and try again.")
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Dark VPN-style theme palette

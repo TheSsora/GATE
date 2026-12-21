@@ -18,11 +18,131 @@ from pathlib import Path
 # Paths
 # ---------------------------------------------------------------------------
 
+def _app_data_dir() -> Path:
+    """Per-user data directory for GATE (%LOCALAPPDATA%\\GATE)."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    d = Path(base) / "GATE"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def get_zapret_dir() -> Path:
-    """Return absolute path to zapret-discord-youtube folder."""
-    here = Path(__file__).parent          # zapret-manager/
-    target = here.parent / "zapret-discord-youtube"
-    return target.resolve()
+    """
+    Return the zapret core directory.
+
+    Development mode: a sibling `zapret-discord-youtube` folder next to the
+    repo takes priority, so a local checkout keeps working untouched.
+    Installed mode: the core downloaded on first run into
+    %LOCALAPPDATA%\\GATE\\core.
+    """
+    here = Path(__file__).resolve().parent      # zapret-manager/
+    dev = here.parent / "zapret-discord-youtube"
+    if (dev / "bin" / "winws2.exe").exists():
+        return dev.resolve()
+    return _app_data_dir() / "core"
+
+
+def core_installed() -> bool:
+    """True when the active core directory looks complete."""
+    d = get_zapret_dir()
+    return (d / "bin" / "winws2.exe").exists() and bool(next(d.glob("general*.bat"), None))
+
+
+# ---------------------------------------------------------------------------
+# Core download (first run): GitHub release of the zapret-discord-youtube fork
+# ---------------------------------------------------------------------------
+
+CORE_REPO = "TheSsora/zapret-discord-youtube"
+CORE_DOWNLOAD_URL = (
+    f"https://github.com/{CORE_REPO}/releases/latest/download/gate-core.zip"
+)
+
+
+def _fetch_core_version() -> str:
+    """Best-effort: fetch the latest release tag of the core repo."""
+    try:
+        import json
+        import urllib.request
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{CORE_REPO}/releases/latest",
+            headers={"User-Agent": "GATE-ZapretManager",
+                     "Accept": "application/vnd.github+json"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.load(resp).get("tag_name", "")
+    except Exception:
+        return ""
+
+
+def get_core_version() -> str:
+    """Version of the installed core (empty string when unknown)."""
+    try:
+        return (_app_data_dir() / "version.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def download_core(progress_cb=None) -> dict:
+    """
+    Download the latest core release zip and unpack it into
+    %LOCALAPPDATA%\\GATE\\core. Synchronous — call from the UI thread and use
+    progress_cb(percent, status) to stay responsive.
+    Returns {'ok': bool, 'output': str}.
+    """
+    import tempfile
+    import urllib.request
+    import zipfile
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="gate-core-"))
+    zip_path = tmp_dir / "gate-core.zip"
+    try:
+        if progress_cb:
+            progress_cb(0, "Connecting to GitHub\u2026")
+        req = urllib.request.Request(
+            CORE_DOWNLOAD_URL,
+            headers={"User-Agent": "GATE-ZapretManager"},
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp, \
+                open(zip_path, "wb") as fh:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                done += len(chunk)
+                if progress_cb:
+                    if total:
+                        progress_cb(done * 100 // total,
+                                    f"Downloading\u2026 {done // 1024} / {total // 1024} KB")
+                    else:
+                        progress_cb(-1, f"Downloading\u2026 {done // 1024} KB")
+
+        if progress_cb:
+            progress_cb(100, "Extracting\u2026")
+        dest = _app_data_dir() / "core"
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(zip_path) as zf:
+            zf.extractall(dest)
+        if not (dest / "bin" / "winws2.exe").exists():
+            return {"ok": False,
+                    "output": "Archive downloaded, but winws2.exe is missing "
+                              "inside it \u2014 the release looks broken."}
+
+        tag = _fetch_core_version()
+        try:
+            (_app_data_dir() / "version.txt").write_text(tag or "latest",
+                                                         encoding="utf-8")
+        except OSError:
+            pass
+        return {"ok": True, "output": f"Core installed to {dest}"}
+    except Exception as e:
+        return {"ok": False, "output": str(e)}
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _bin(zapret_dir: Path) -> Path:
@@ -718,7 +838,7 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
     cmd = f'"{exe}" {args}'
 
     # Capture winws2 output to a log file for diagnostics
-    log_path = Path(__file__).resolve().parent / "winws2_direct.log"
+    log_path = _app_data_dir() / "winws2_direct.log"
     try:
         log_file = open(log_path, "w", encoding="utf-8", errors="replace")
     except OSError:
@@ -756,7 +876,7 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
     return {"ok": "0", "output": f"winws2.exe exited immediately{tail} — check the strategy arguments."}
 
 
-_LAST_DIRECT_FILE = Path(__file__).resolve().parent / "last_direct.txt"
+_LAST_DIRECT_FILE = _app_data_dir() / "last_direct.txt"
 
 
 def set_last_direct_strategy(bat_name: str) -> None:
