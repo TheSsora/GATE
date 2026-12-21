@@ -660,13 +660,21 @@ class ZapretApp:
             pass
 
     def _minimize_app(self):
-        """Minimize the app to the taskbar (tools panel hides with it)."""
+        """Minimize the app to the taskbar (tools panel hides with it).
+        Tk forbids iconify() on override-redirect windows, so the minimize
+        is done directly through the WinAPI ShowWindow call."""
         self._tools_was_open = False
         win = getattr(self, "_tools_win", None)
         if win and win.winfo_exists() and win.state() != "withdrawn":
             self._tools_was_open = True
             win.withdraw()
-        self.root.iconify()
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+        except Exception:
+            pass
 
     def _on_root_map(self, event=None):
         """When the window is restored from the taskbar, bring the tools
