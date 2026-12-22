@@ -2,7 +2,7 @@
 
 **GATE** — это лёгкий GUI-менеджер (Python/Tkinter) в стиле VPN-приложений для управления обходом DPI/блокировок [zapret](https://github.com/bol-van/zapret) (Discord, YouTube и др.). Одна кнопка питания — и выбранная стратегия запущена; при следующем входе Windows она поднимется автоматически.
 
-> GATE — оболочка: всю работу выполняет ядро [zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) (бинарник `winws2.exe`, bat-стратегии, IP-списки, lua-скрипты). Ядро **не хранится в этом репозитории** — оно автоматически скачивается при первом запуске из [релизов форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и устанавливается в `%LOCALAPPDATA%\GATE\core`.
+> GATE — оболочка: всю работу выполняет ядро [zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) — форк оригинала от [Flowseal](https://github.com/Flowseal/zapret-discord-youtube): бинарник `winws2.exe`, bat-стратегии, IP-списки, lua-скрипты. Ядро **не хранится в этом репозитории** — оно автоматически скачивается при первом запуске из [релизов форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и устанавливается в `%LOCALAPPDATA%\GATE\core`.
 
 ## Установка и запуск
 
@@ -62,6 +62,13 @@ python -m PyInstaller --noconfirm --onefile --noconsole --name GATE \
 ```
 
 Готовый файл появится в `zapret-manager/dist/GATE.exe`. Для запуска из исходников (dev-режим) достаточно `python main.py` — если рядом лежит папка `zapret-discord-youtube`, приоритет у неё.
+
+## Upstream и благодарности
+
+- [zapret](https://github.com/bol-van/zapret) — сам движок обхода DPI (автор bol-van)
+- [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — **основное ядро-оригинал** разработки (автор Flowseal): стратегии, конфиги и скрипты, на которых основан наш форк [TheSsora/zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube)
+
+Проект GATE использует ядро из форка; вся разработка ядра принадлежит его оригинальным авторам.
 
 ## Как это работает
 
