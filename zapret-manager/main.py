@@ -646,16 +646,26 @@ class ZapretApp:
     # ------------------------------------------------------------------
     # Minimize / restore (borderless window + attached tools panel)
     # ------------------------------------------------------------------
+    def _get_main_hwnd(self):
+        """Native HWND of the main window wrapper (the visible top-level one)."""
+        import ctypes
+        user32 = ctypes.windll.user32
+        return user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+
     def _register_taskbar_button(self):
-        """Force a taskbar button for the borderless window (Windows only)."""
+        """Force a taskbar button for the borderless window (Windows only).
+        Tk marks its wrapper as WS_EX_TOOLWINDOW, which hides the button;
+        the flag must be removed for WS_EX_APPWINDOW to take effect."""
         try:
             import ctypes
             user32 = ctypes.windll.user32
-            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            hwnd = self._get_main_hwnd()
             GWL_EXSTYLE = -20
             WS_EX_APPWINDOW = 0x00040000
+            WS_EX_TOOLWINDOW = 0x00000080
             ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_APPWINDOW)
+            ex = (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex)
         except Exception:
             pass
 
@@ -671,7 +681,10 @@ class ZapretApp:
         try:
             import ctypes
             user32 = ctypes.windll.user32
-            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            hwnd = self._get_main_hwnd()
+            # Re-apply the taskbar style right before minimizing: Tk may
+            # restore WS_EX_TOOLWINDOW at any time (e.g. on window re-map)
+            self._register_taskbar_button()
             user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
         except Exception:
             pass
