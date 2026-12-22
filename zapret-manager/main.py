@@ -185,8 +185,9 @@ class ZapretApp:
         self._create_tools_win()
 
         # Borderless windows have no taskbar button by default: register one
-        # so the minimized window can be restored from the taskbar
-        self.root.after(300, self._register_taskbar_button)
+        # so the window has a permanent taskbar entry and the minimized
+        # window can be restored from the taskbar
+        self.root.after(300, lambda: self._register_taskbar_button(force=True))
         self.root.bind("<Map>", self._on_root_map)
 
         # Refresh strategies and update combo after UI created
@@ -652,10 +653,12 @@ class ZapretApp:
         user32 = ctypes.windll.user32
         return user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
 
-    def _register_taskbar_button(self):
+    def _register_taskbar_button(self, force=False):
         """Force a taskbar button for the borderless window (Windows only).
         Tk marks its wrapper as WS_EX_TOOLWINDOW, which hides the button;
-        the flag must be removed for WS_EX_APPWINDOW to take effect."""
+        the flag must be removed for WS_EX_APPWINDOW to take effect.
+        With force=True the window is also hidden and re-shown once, because
+        the shell only re-reads window styles on visibility changes."""
         try:
             import ctypes
             user32 = ctypes.windll.user32
@@ -664,8 +667,19 @@ class ZapretApp:
             WS_EX_APPWINDOW = 0x00040000
             WS_EX_TOOLWINDOW = 0x00000080
             ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            ex = (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex)
+            new_ex = (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
+            if new_ex != ex or force:
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex)
+                SWP_NOSIZE = 0x0001; SWP_NOMOVE = 0x0002
+                SWP_NOZORDER = 0x0004; SWP_NOACTIVATE = 0x0010
+                SWP_FRAMECHANGED = 0x0020
+                user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                    SWP_NOACTIVATE | SWP_FRAMECHANGED)
+            if force and not getattr(self, "_taskbar_forced", False):
+                self._taskbar_forced = True
+                user32.ShowWindow(hwnd, 0)  # SW_HIDE
+                user32.ShowWindow(hwnd, 5)  # SW_SHOW
         except Exception:
             pass
 
