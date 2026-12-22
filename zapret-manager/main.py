@@ -187,7 +187,8 @@ class ZapretApp:
         # Borderless windows have no taskbar button by default: register one
         # so the window has a permanent taskbar entry and the minimized
         # window can be restored from the taskbar
-        self.root.after(300, lambda: self._register_taskbar_button(force=True))
+        self.root.after(300, lambda: (self._register_taskbar_button(force=True),
+                                      self._set_window_icon()))
         self.root.bind("<Map>", self._on_root_map)
 
         # Refresh strategies and update combo after UI created
@@ -652,6 +653,30 @@ class ZapretApp:
         import ctypes
         user32 = ctypes.windll.user32
         return user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+
+    def _set_window_icon(self):
+        """Set the app icon on the window so the taskbar button uses it
+        (borderless windows would otherwise show a generic icon)."""
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd = self._get_main_hwnd()
+            if getattr(sys, "frozen", False):
+                icon_path = Path(getattr(sys, "_MEIPASS", ".")) / "gate.ico"
+            else:
+                icon_path = Path(__file__).resolve().parent / "gate.ico"
+            if not icon_path.exists():
+                return
+            big = ctypes.c_void_p()
+            small = ctypes.c_void_p()
+            count = user32.ExtractIconExW(str(icon_path), 0,
+                                          ctypes.byref(big), ctypes.byref(small), 1)
+            if count:
+                WM_SETICON = 0x0080
+                user32.SendMessageW(hwnd, WM_SETICON, 1, big)   # ICON_BIG
+                user32.SendMessageW(hwnd, WM_SETICON, 0, small) # ICON_SMALL
+        except Exception:
+            pass
 
     def _register_taskbar_button(self, force=False):
         """Force a taskbar button for the borderless window (Windows only).
@@ -1252,16 +1277,20 @@ def _is_admin() -> bool:
 
 
 def _relaunch_as_admin() -> bool:
-    """Relaunch this script elevated via UAC. Returns True if launched."""
-    script = str(Path(__file__).resolve())
-    params = f'"{script}"' + "".join(f' "{a}"' for a in sys.argv[1:])
-
-    exe = Path(sys.executable)
-    # Prefer pythonw.exe so the elevated instance has no console window
-    if exe.name.lower() == "python.exe":
-        w = exe.with_name("pythonw.exe")
-        if w.exists():
-            exe = w
+    """Relaunch this app elevated via UAC. Returns True if launched."""
+    if getattr(sys, "frozen", False):
+        # Packaged exe: relaunch the executable itself
+        exe = Path(sys.executable)
+        params = "".join(f' "{a}"' for a in sys.argv[1:])
+    else:
+        script = str(Path(__file__).resolve())
+        params = f'"{script}"' + "".join(f' "{a}"' for a in sys.argv[1:])
+        exe = Path(sys.executable)
+        # Prefer pythonw.exe so the elevated instance has no console window
+        if exe.name.lower() == "python.exe":
+            w = exe.with_name("pythonw.exe")
+            if w.exists():
+                exe = w
 
     try:
         rc = ctypes.windll.shell32.ShellExecuteW(
