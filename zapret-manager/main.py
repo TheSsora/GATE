@@ -1,5 +1,5 @@
 """
-Zapret Manager – main GUI application.
+GATE – main GUI application.
 A small, VPN-like interface to control zapret-discord-youtube without using service.bat.
 """
 
@@ -146,7 +146,7 @@ class ToggleSwitch(tk.Canvas):
 class ZapretApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Zapret Manager")
+        self.root.title("GATE")
         self._win_w, self._win_h_full = 410, 580
         self.root.geometry(f"{self._win_w}x{self._win_h_full}")
         self.root.minsize(self._win_w, self._win_h_full)
@@ -341,7 +341,7 @@ class ZapretApp:
         header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         header.columnconfigure(0, weight=1)
 
-        self.title_lbl = tk.Label(header, text="Zapret Manager", bg=self.BG, fg=self.FG,
+        self.title_lbl = tk.Label(header, text="GATE", bg=self.BG, fg=self.FG,
                                   font=("Segoe UI", 15, "bold"))
         self.title_lbl.grid(row=0, column=0, sticky="w")
 
@@ -1177,7 +1177,7 @@ class ZapretApp:
                 self._log_ok("You have the latest version.")
             else:
                 self._log("Update available!")
-                if messagebox.askyesno("Zapret Manager", f"Version {result['remote']} is available.\n\nDownload from {result['download_url']}?"):
+                if messagebox.askyesno("GATE", f"Version {result['remote']} is available.\n\nDownload from {result['download_url']}?"):
                     import webbrowser
                     webbrowser.open(result["download_url"])
         finally:
@@ -1216,7 +1216,7 @@ class ZapretApp:
         fakes = fakes_info["fakes"]
 
         if not fakes:
-            messagebox.showinfo("Zapret Manager", "No .bin files found in bin/ folder.")
+            messagebox.showinfo("GATE", "No .bin files found in bin/ folder.")
             return
 
         # Create dialog
@@ -1259,7 +1259,7 @@ class ZapretApp:
                 choices[target] = name
 
         if not choices:
-            messagebox.showwarning("Zapret Manager", "Select at least one replacement.")
+            messagebox.showwarning("GATE", "Select at least one replacement.")
             return
 
         for target, name in choices.items():
@@ -1313,7 +1313,7 @@ def _warn_no_admin():
     root = tk.Tk()
     root.withdraw()
     messagebox.showwarning(
-        "Zapret Manager",
+        "GATE",
         "Administrator privileges are required.\n"
         "Please run the application again and accept the UAC prompt.",
     )
@@ -1326,7 +1326,7 @@ def _warn_no_admin():
 
 def main():
     if os.name != "nt":
-        print("Zapret Manager runs only on Windows.")
+        print("GATE runs only on Windows.")
         return 1
 
     # Service installation, registry writes and process control need admin rights.

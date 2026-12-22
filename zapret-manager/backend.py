@@ -1,5 +1,5 @@
 """
-Zapret Manager – backend logic.
+GATE – backend logic.
 Replicates all interactive actions from service.bat without launching it.
 """
 
@@ -65,7 +65,7 @@ def _fetch_core_version() -> str:
         import urllib.request
         req = urllib.request.Request(
             f"https://api.github.com/repos/{CORE_REPO}/releases/latest",
-            headers={"User-Agent": "GATE-ZapretManager",
+            headers={"User-Agent": "GATE",
                      "Accept": "application/vnd.github+json"},
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -100,7 +100,7 @@ def download_core(progress_cb=None) -> dict:
             progress_cb(0, "Connecting to GitHub\u2026")
         req = urllib.request.Request(
             CORE_DOWNLOAD_URL,
-            headers={"User-Agent": "GATE-ZapretManager"},
+            headers={"User-Agent": "GATE"},
         )
         with urllib.request.urlopen(req, timeout=60) as resp, \
                 open(zip_path, "wb") as fh:

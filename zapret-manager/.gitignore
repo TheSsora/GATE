@@ -5,6 +5,6 @@ __pycache__/
 venv/
 dist/
 build/
-*.specwinws2_direct.log
+*.spec
+winws2_direct.log
 last_direct.txt
-__pycache__/
