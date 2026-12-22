@@ -660,21 +660,28 @@ class ZapretApp:
         try:
             import ctypes
             user32 = ctypes.windll.user32
-            hwnd = self._get_main_hwnd()
-            if getattr(sys, "frozen", False):
-                icon_path = Path(getattr(sys, "_MEIPASS", ".")) / "gate.ico"
-            else:
-                icon_path = Path(__file__).resolve().parent / "gate.ico"
-            if not icon_path.exists():
-                return
+            shell32 = ctypes.windll.shell32  # ExtractIconEx lives in shell32
+            wid = self.root.winfo_id()
+            par = user32.GetParent(wid) or wid
+
             big = ctypes.c_void_p()
             small = ctypes.c_void_p()
-            count = user32.ExtractIconExW(str(icon_path), 0,
-                                          ctypes.byref(big), ctypes.byref(small), 1)
+            count = 0
+            if getattr(sys, "frozen", False):
+                # Take the icon from the exe's own embedded icon resource
+                count = shell32.ExtractIconExW(str(sys.executable), 0,
+                                               ctypes.byref(big), ctypes.byref(small), 1)
+            if not count:
+                icon_path = (Path(getattr(sys, "_MEIPASS", ".")) if getattr(sys, "frozen", False)
+                             else Path(__file__).resolve().parent) / "gate.ico"
+                if icon_path.exists():
+                    count = shell32.ExtractIconExW(str(icon_path), 0,
+                                                   ctypes.byref(big), ctypes.byref(small), 1)
             if count:
                 WM_SETICON = 0x0080
-                user32.SendMessageW(hwnd, WM_SETICON, 1, big)   # ICON_BIG
-                user32.SendMessageW(hwnd, WM_SETICON, 0, small) # ICON_SMALL
+                for hwnd in (par, wid):
+                    user32.SendMessageW(hwnd, WM_SETICON, 1, big)   # ICON_BIG
+                    user32.SendMessageW(hwnd, WM_SETICON, 0, small) # ICON_SMALL
         except Exception:
             pass
 
