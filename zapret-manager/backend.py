@@ -13,6 +13,10 @@ import hashlib
 import winreg
 from pathlib import Path
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -89,11 +93,16 @@ def download_core(progress_cb=None) -> dict:
     progress_cb(percent, status) to stay responsive.
     Returns {'ok': bool, 'output': str}.
     """
-    import tempfile
+    import urllib.error
     import urllib.request
     import zipfile
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="gate-core-"))
+    base = _app_data_dir()
+    # Staging dir lives on the same volume as the core — required for the
+    # fast atomic rename swap below.
+    tmp_dir = base / "core-download-tmp"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
     zip_path = tmp_dir / "gate-core.zip"
     try:
         if progress_cb:
@@ -119,18 +128,58 @@ def download_core(progress_cb=None) -> dict:
                     else:
                         progress_cb(-1, f"Downloading\u2026 {done // 1024} KB")
 
+        # Optional integrity check: gate-core.zip.sha256 published next to
+        # the zip in the release. Skipped when no checksum file exists.
+        try:
+            req = urllib.request.Request(
+                CORE_DOWNLOAD_URL + ".sha256", headers={"User-Agent": "GATE"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                expected = resp.read().decode("ascii", "replace").split()[0].lower()
+            h = hashlib.sha256()
+            with open(zip_path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            if h.hexdigest().lower() != expected:
+                return {"ok": False,
+                        "output": "Checksum mismatch \u2014 the archive is "
+                                  "corrupted or was modified. Aborting."}
+        except urllib.error.HTTPError:
+            pass  # No checksum published for this release — skip verification
+        except (OSError, IndexError, ValueError):
+            pass
+
         if progress_cb:
             progress_cb(100, "Extracting\u2026")
-        dest = _app_data_dir() / "core"
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
-        dest.mkdir(parents=True, exist_ok=True)
+        # Unpack to a staging directory first, then swap atomically —
+        # the existing core stays untouched until the new one is complete.
+        stage = tmp_dir / "stage"
         with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(dest)
-        if not (dest / "bin" / "winws2.exe").exists():
+            stage_root = str(stage.resolve()) + os.sep
+            for member in zf.infolist():
+                target = str((stage / member.filename).resolve())
+                if not target.startswith(stage_root):
+                    raise ValueError(f"Unsafe path in archive: {member.filename}")
+            zf.extractall(stage)
+        if not (stage / "bin" / "winws2.exe").exists():
             return {"ok": False,
                     "output": "Archive downloaded, but winws2.exe is missing "
                               "inside it \u2014 the release looks broken."}
+
+        dest = base / "core"
+        old = base / "core.old"
+        if old.exists():
+            shutil.rmtree(old, ignore_errors=True)
+        had_old = dest.exists()
+        if had_old:
+            dest.rename(old)          # same volume -> fast rename
+        try:
+            stage.rename(dest)
+        except OSError:
+            if had_old and not dest.exists():
+                old.rename(dest)      # rollback: restore the previous core
+            raise
+        if old.exists():
+            shutil.rmtree(old, ignore_errors=True)
 
         tag = _fetch_core_version()
         try:
@@ -182,18 +231,70 @@ def _run(cmd: list[str], *, capture=True, timeout=30) -> subprocess.CompletedPro
         return subprocess.CompletedProcess(cmd, -2, "", str(exc))
 
 
-def _sc_query(service: str) -> str | None:
-    """Return STATE string for a Windows service, or None if not found."""
-    r = _run(["sc", "query", service])
-    if r.returncode != 0:
+_SC_STATE_NAMES = {
+    1: "STOPPED", 2: "START_PENDING", 3: "STOP_PENDING", 4: "RUNNING",
+    5: "CONTINUE_PENDING", 6: "PAUSE_PENDING", 7: "PAUSED", 255: "DELETED",
+}
+
+
+class _SERVICE_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("dwServiceType", wintypes.DWORD),
+        ("dwCurrentState", wintypes.DWORD),
+        ("dwControlsAccepted", wintypes.DWORD),
+        ("dwWin32ExitCode", wintypes.DWORD),
+        ("dwServiceSpecificExitCode", wintypes.DWORD),
+        ("dwCheckPoint", wintypes.DWORD),
+        ("dwWaitHint", wintypes.DWORD),
+    ]
+
+
+def _service_state(name: str) -> str | None:
+    """
+    Return the state string (e.g. 'RUNNING') for a Windows service,
+    or None if the service does not exist.
+
+    Uses the Win32 service API directly: locale-independent (`sc.exe`
+    output labels are localized on non-English Windows) and cheaper than
+    spawning a subprocess. Uses classic QueryServiceStatus (QueryServiceStatusEx
+    proved unreliable here — returned ERROR_INVALID_ADDRESS 487).
+    """
+    advapi32 = ctypes.windll.advapi32
+    kernel32 = ctypes.windll.kernel32
+    # Explicit 64-bit-safe signatures — without restype the HANDLE return
+    # value is truncated to int on 64-bit Windows.
+    advapi32.OpenSCManagerW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                        wintypes.DWORD]
+    advapi32.OpenSCManagerW.restype = wintypes.HANDLE
+    advapi32.OpenServiceW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR,
+                                      wintypes.DWORD]
+    advapi32.OpenServiceW.restype = wintypes.HANDLE
+    advapi32.QueryServiceStatus.argtypes = [wintypes.HANDLE,
+                                            ctypes.POINTER(_SERVICE_STATUS)]
+    advapi32.QueryServiceStatus.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    scm = advapi32.OpenSCManagerW(None, None, 0x0001)   # SC_MANAGER_CONNECT
+    if not scm:
         return None
-    m = re.search(r"STATE\s*:\s*\d+\s+(\w+)", r.stdout)
-    return m.group(1) if m else None
+    try:
+        svc = advapi32.OpenServiceW(scm, name, 0x0004)  # SERVICE_QUERY_STATUS
+        if not svc:
+            return None
+        try:
+            status = _SERVICE_STATUS()
+            if advapi32.QueryServiceStatus(svc, ctypes.byref(status)):
+                state = status.dwCurrentState
+                return _SC_STATE_NAMES.get(state, f"STATE_{state}")
+            return None
+        finally:
+            kernel32.CloseHandle(svc)
+    finally:
+        kernel32.CloseHandle(scm)
 
 
 def _service_exists(name: str) -> bool:
-    r = _run(["sc", "query", name])
-    return r.returncode == 0
+    return _service_state(name) is not None
 
 
 def _run_ps(script: str, timeout=30) -> subprocess.CompletedProcess:
@@ -215,8 +316,6 @@ def _file_sha256(path: Path) -> str:
 # Status helpers
 # ---------------------------------------------------------------------------
 
-LOCAL_VERSION = "2.0.0"
-
 
 def get_current_strategy() -> str:
     """Read the installed strategy name from the registry."""
@@ -233,8 +332,8 @@ def get_current_strategy() -> str:
 
 def get_service_status() -> dict:
     """Return a dict with status of zapret, WinDivert, winws2 process."""
-    zapret = _sc_query("zapret") or "NOT_INSTALLED"
-    windivert = _sc_query("WinDivert") or "NOT_INSTALLED"
+    zapret = _service_state("zapret") or "NOT_INSTALLED"
+    windivert = _service_state("WinDivert") or "NOT_INSTALLED"
     r = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
     winws2_running = "winws2.exe" in r.stdout.lower()
     return {
@@ -307,8 +406,33 @@ def list_strategies(zapret_dir: Path) -> list[str]:
 # Game filter
 # ---------------------------------------------------------------------------
 
+def _settings_dir() -> Path:
+    """User settings live outside the core dir so they survive core updates."""
+    d = _app_data_dir() / "settings"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _migrated_setting(zapret_dir: Path, file_name: str) -> Path:
+    """
+    Settings path in %LOCALAPPDATA%\\GATE\\settings, migrating the legacy
+    location inside the core dir (utils/) on first use.
+    """
+    new = _settings_dir() / file_name
+    if not new.exists():
+        old = zapret_dir / "utils" / file_name
+        if old.exists():
+            try:
+                new.write_text(old.read_text(encoding="utf-8", errors="replace"),
+                               encoding="utf-8")
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
+    return new
+
+
 def _game_flag_file(zapret_dir: Path) -> Path:
-    return _utils(zapret_dir) / "game_filter.enabled"
+    return _migrated_setting(zapret_dir, "game_filter.enabled")
 
 
 def _validate_port_range(s: str) -> bool:
@@ -376,7 +500,7 @@ YOUTUBE_WS_MODES = ["disabled", "ws-fake", "ws-disorder", "ws-disorder2"]
 
 
 def _youtube_ws_file(zapret_dir: Path) -> Path:
-    return _utils(zapret_dir) / "youtube_ws.enabled"
+    return _migrated_setting(zapret_dir, "youtube_ws.enabled")
 
 
 def get_youtube_ws_mode(zapret_dir: Path) -> str:
@@ -400,7 +524,7 @@ def save_youtube_ws_mode(zapret_dir: Path, mode: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _check_updates_flag(zapret_dir: Path) -> Path:
-    return _utils(zapret_dir) / "check_updates.enabled"
+    return _migrated_setting(zapret_dir, "check_updates.enabled")
 
 
 def get_check_updates(zapret_dir: Path) -> bool:
@@ -902,7 +1026,7 @@ def stop_strategy_direct() -> dict[str, str]:
 
 
 def update_ipset(zapret_dir: Path, progress_cb=None) -> dict[str, str]:
-    url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt"
+    url = f"https://raw.githubusercontent.com/{CORE_REPO}/main/.service/ipset-service.txt"
     out = str(_lists(zapret_dir) / "ipset-all.txt")
 
     if progress_cb:
@@ -935,7 +1059,7 @@ def update_hosts(zapret_dir: Path, progress_cb=None) -> dict:
     Returns {'ok': bool, 'needs_update': bool, 'temp_file': str, 'output': str}.
     When needs_update=True the caller should open notepad + explorer.
     """
-    url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts"
+    url = f"https://raw.githubusercontent.com/{CORE_REPO}/main/.service/hosts"
     import tempfile, random
     cache_buster = str(random.randint(100000, 999999))
     req_url = f"{url}?t={cache_buster}"
@@ -984,20 +1108,22 @@ def update_hosts(zapret_dir: Path, progress_cb=None) -> dict:
 # ---------------------------------------------------------------------------
 
 def check_updates() -> dict:
-    url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt"
-    ps = f"(Invoke-WebRequest -Uri '{url}' -Headers @{{\"Cache-Control\"=\"no-cache\"}} -UseBasicParsing -TimeoutSec 5).Content.Trim()"
-    r = _run_ps(ps, timeout=15)
-    if r.returncode != 0 or not r.stdout.strip():
+    """
+    Compare the installed core version with the latest release of the fork
+    GATE actually downloads from (CORE_REPO).
+    """
+    local = get_core_version()
+    remote = _fetch_core_version()
+    if not remote:
         return {"ok": False, "output": "Failed to fetch version info."}
-    remote = r.stdout.strip()
-    up_to_date = remote == LOCAL_VERSION
+    up_to_date = bool(local) and local == remote
     return {
         "ok": True,
-        "local": LOCAL_VERSION,
+        "local": local or "unknown",
         "remote": remote,
         "up_to_date": up_to_date,
-        "release_url": f"https://github.com/Flowseal/zapret-discord-youtube/releases/tag/{remote}",
-        "download_url": "https://github.com/Flowseal/zapret-discord-youtube/releases/latest",
+        "release_url": f"https://github.com/{CORE_REPO}/releases/tag/{remote}",
+        "download_url": f"https://github.com/{CORE_REPO}/releases/latest",
     }
 
 
@@ -1015,8 +1141,7 @@ def run_diagnostics(zapret_dir: Path) -> list[dict]:
         results.append({"label": label, "status": status, "detail": detail})
 
     # BFE
-    r = _run(["sc", "query", "BFE"])
-    if r.returncode == 0 and "RUNNING" in r.stdout:
+    if _service_state("BFE") == "RUNNING":
         add("Base Filtering Engine", "ok")
     else:
         add("Base Filtering Engine", "error", "BFE is not running — required for zapret")
@@ -1147,7 +1272,7 @@ def run_diagnostics(zapret_dir: Path) -> list[dict]:
     # WinDivert conflict
     winws_r = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
     winws_running = "winws2.exe" in winws_r.stdout.lower()
-    wd_state = _sc_query("WinDivert")
+    wd_state = _service_state("WinDivert")
     if not winws_running and wd_state in ("RUNNING", "STOP_PENDING"):
         add("WinDivert conflict", "warn", "winws2.exe not running but WinDivert is active — run Remove Services")
     else:

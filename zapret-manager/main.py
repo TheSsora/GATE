@@ -887,7 +887,7 @@ class ZapretApp:
         """Run the selected strategy as a standalone winws2.exe process."""
         bat = self.selected_strategy.get()
         if not bat:
-            messagebox.showwarning("Zapret", "Сначала выберите стратегию.")
+            messagebox.showwarning("GATE", "Select a strategy first.")
             return
         self._power_busy = True
         self.power_status_label.config(text="Starting\u2026", fg=self.ORANGE)
