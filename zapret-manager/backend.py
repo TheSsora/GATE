@@ -166,20 +166,37 @@ def download_core(progress_cb=None) -> dict:
                               "inside it \u2014 the release looks broken."}
 
         dest = base / "core"
-        old = base / "core.old"
-        if old.exists():
-            shutil.rmtree(old, ignore_errors=True)
+        # Remove previous backups. Files inside may be locked (e.g. the
+        # WinDivert driver or antivirus holds a handle) — then move the
+        # stale backup aside under a unique name instead of deleting it, so
+        # the swap below never collides with an existing directory.
+        for stale in base.glob("core.old*"):
+            shutil.rmtree(stale, ignore_errors=True)
+            if stale.exists():
+                try:
+                    stale.rename(base / f"{stale.name}.{int(time.time())}")
+                except OSError:
+                    pass  # leave it; its name no longer collides
+
+        stamp = int(time.time())
+        old = base / f"core.old.{stamp}"
         had_old = dest.exists()
         if had_old:
-            dest.rename(old)          # same volume -> fast rename
+            try:
+                dest.rename(old)      # same volume -> fast rename
+            except OSError as e:
+                return {"ok": False,
+                        "output": "Could not move the current core aside "
+                                  f"(is a strategy running?):\n{e}"}
         try:
             stage.rename(dest)
         except OSError:
             if had_old and not dest.exists():
                 old.rename(dest)      # rollback: restore the previous core
             raise
-        if old.exists():
-            shutil.rmtree(old, ignore_errors=True)
+        # Best-effort cleanup of old backups (locked leftovers stay put).
+        for stale in base.glob("core.old*"):
+            shutil.rmtree(stale, ignore_errors=True)
 
         tag = _fetch_core_version()
         try:
