@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import time
 import hashlib
+import uuid
 import winreg
 from pathlib import Path
 
@@ -174,12 +175,13 @@ def download_core(progress_cb=None) -> dict:
             shutil.rmtree(stale, ignore_errors=True)
             if stale.exists():
                 try:
-                    stale.rename(base / f"{stale.name}.{int(time.time())}")
+                    # UUID suffix: a timestamp could collide when several
+                    # moves happen within the same second.
+                    stale.rename(base / f"{stale.name}.{uuid.uuid4().hex[:8]}")
                 except OSError:
                     pass  # leave it; its name no longer collides
 
-        stamp = int(time.time())
-        old = base / f"core.old.{stamp}"
+        old = base / f"core.old.{uuid.uuid4().hex[:8]}"
         had_old = dest.exists()
         if had_old:
             try:
