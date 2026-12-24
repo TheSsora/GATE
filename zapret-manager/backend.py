@@ -1044,6 +1044,35 @@ def stop_strategy_direct() -> dict[str, str]:
     return {"ok": "1" if r.returncode == 0 else "0", "output": out}
 
 
+def stop_for_core_update() -> dict[str, str]:
+    """Force-stop any running zapret strategy before replacing the core,
+    so core files (winws2.exe, WinDivert64.sys) are not locked."""
+    msgs = []
+    ok = True
+
+    state = _service_state("zapret")
+    if state in ("RUNNING", "START_PENDING", "STOP_PENDING", "PAUSED"):
+        r = _run(["net", "stop", "zapret"], timeout=60)
+        if r.returncode == 0:
+            msgs.append("zapret service stopped")
+        else:
+            ok = False
+            msgs.append(f"Failed to stop the zapret service: "
+                        f"{(r.stderr or r.stdout or '').strip()}")
+
+    if get_service_status().get("winws2_running"):
+        r = _run(["taskkill", "/IM", "winws2.exe", "/F"])
+        if r.returncode == 0:
+            msgs.append("winws2.exe stopped")
+        else:
+            ok = False
+            msgs.append("Failed to stop winws2.exe")
+
+    if not msgs:
+        msgs.append("Nothing was running.")
+    return {"ok": ok, "output": "; ".join(msgs)}
+
+
 def update_ipset(zapret_dir: Path, progress_cb=None) -> dict[str, str]:
     url = f"https://raw.githubusercontent.com/{CORE_REPO}/main/.service/ipset-service.txt"
     out = str(_lists(zapret_dir) / "ipset-all.txt")

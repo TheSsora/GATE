@@ -276,6 +276,20 @@ class ZapretApp:
             pass
         self.root.update()
 
+        # Force-stop any active strategy first so core files
+        # (winws2.exe / WinDivert driver) are not locked during the swap.
+        status.config(text="Stopping active strategy\u2026")
+        self.root.update()
+        stop = backend.stop_for_core_update()
+        if not stop["ok"]:
+            dlg.destroy()
+            messagebox.showerror(
+                "GATE \u2014 Stop failed",
+                "Could not stop the running zapret strategy:\n\n"
+                f"{stop['output']}\n\n"
+                "Stop it manually and try again.")
+            return False
+
         t0 = time.monotonic()
         result = backend.download_core(progress_cb=progress)
 
@@ -307,8 +321,9 @@ class ZapretApp:
         if not messagebox.askyesno(
                 "GATE",
                 "Re-download and replace the zapret core?\n\n"
-                "The current core will be backed up and replaced atomically.\n"
-                "Stop the active strategy first if it is running."):
+                "The active strategy will be stopped automatically, then the\n"
+                "current core will be backed up and replaced atomically.\n\n"
+                "Continue?"):
             return
         if self._download_core_dialog("Reinstall core",
                                       "Downloading zapret core\u2026"):
@@ -1239,7 +1254,9 @@ class ZapretApp:
                 if messagebox.askyesno(
                         "GATE",
                         f"Version {result['remote']} is available.\n\n"
-                        "Download and install it now?"):
+                        "The active strategy will be stopped automatically,\n"
+                        "then the new core will be downloaded and installed.\n\n"
+                        "Continue?"):
                     # The dialog must be created on the UI thread.
                     self.root.after(0, lambda: (
                         self._download_core_dialog(
