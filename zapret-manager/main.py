@@ -221,15 +221,24 @@ class ZapretApp:
         dlg.title("GATE Setup")
         dlg.configure(bg=self.BG)
         dlg.resizable(False, False)
+        try:
+            # Borderless, same look as the main window
+            dlg.overrideredirect(True)
+            dlg.transient(self.root)
+        except tk.TclError:
+            pass
+        dlg.configure(highlightthickness=1,
+                      highlightbackground=self.CARD_HI,
+                      highlightcolor=self.CARD_HI)
         dlg.attributes("-topmost", True)
 
-        w, h = 400, 180
+        w, h = self._win_w, 180
         x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
         dlg.geometry(f"{w}x{h}+{max(x, 0)}+{max(y, 0)}")
 
         tk.Label(dlg, text=title, bg=self.BG, fg=self.FG,
-                 font=("Segoe UI", 11, "bold")).pack(pady=(20, 2))
+                 font=("Segoe UI", 11, "bold")).pack(pady=(24, 2))
         tk.Label(dlg, text=subtitle, bg=self.BG,
                  fg=self.MUTED, font=("Segoe UI", 9)).pack()
 
@@ -242,8 +251,9 @@ class ZapretApp:
                                  darkcolor=self.ACCENT)
         except tk.TclError:
             pass
-        bar = ttk.Progressbar(dlg, length=330, mode="determinate", maximum=100)
-        bar.pack(pady=(14, 8))
+        bar = ttk.Progressbar(dlg, length=w - 80, mode="determinate",
+                              maximum=100)
+        bar.pack(pady=(16, 8))
 
         status = tk.Label(dlg, text="Connecting to GitHub\u2026", bg=self.BG,
                           fg=self.MUTED, font=("Segoe UI", 8))
