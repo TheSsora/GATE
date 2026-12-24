@@ -210,6 +210,13 @@ class ZapretApp:
     def _install_core_wizard(self) -> bool:
         """Download the zapret core from GitHub on first run.
         Returns True when the core is ready."""
+        return self._download_core_dialog("First run setup",
+                                          "Downloading zapret core\u2026")
+
+    def _download_core_dialog(self, title: str, subtitle: str) -> bool:
+        """Show a progress dialog and download/replace the zapret core.
+        Run on the UI thread (the dialog pumps events itself).
+        Returns True on success."""
         dlg = tk.Toplevel(self.root)
         dlg.title("GATE Setup")
         dlg.configure(bg=self.BG)
@@ -221,9 +228,9 @@ class ZapretApp:
         y = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
         dlg.geometry(f"{w}x{h}+{max(x, 0)}+{max(y, 0)}")
 
-        tk.Label(dlg, text="First run setup", bg=self.BG, fg=self.FG,
+        tk.Label(dlg, text=title, bg=self.BG, fg=self.FG,
                  font=("Segoe UI", 11, "bold")).pack(pady=(20, 2))
-        tk.Label(dlg, text="Downloading zapret core\u2026", bg=self.BG,
+        tk.Label(dlg, text=subtitle, bg=self.BG,
                  fg=self.MUTED, font=("Segoe UI", 9)).pack()
 
         try:
@@ -253,12 +260,31 @@ class ZapretApp:
 
         if not result["ok"]:
             messagebox.showerror(
-                "GATE \u2014 Setup failed",
+                "GATE \u2014 Download failed",
                 "Could not download the zapret core:\n\n"
                 f"{result['output']}\n\n"
                 "Check your internet connection and try again.")
             return False
         return True
+
+    def _core_installed_ok(self) -> bool:
+        """Post-download housekeeping shared by install/update/reinstall."""
+        self._log_ok("Core installed successfully.")
+        self.zapret_dir = backend.get_zapret_dir()
+        self._refresh_strategies()
+        self._update_status_ui()
+        return True
+
+    def _on_reinstall_core(self):
+        if not messagebox.askyesno(
+                "GATE",
+                "Re-download and replace the zapret core?\n\n"
+                "The current core will be backed up and replaced atomically.\n"
+                "Stop the active strategy first if it is running."):
+            return
+        if self._download_core_dialog("Reinstall core",
+                                      "Downloading zapret core\u2026"):
+            self._core_installed_ok()
 
     # ------------------------------------------------------------------
     # Dark VPN-style theme palette
@@ -549,7 +575,7 @@ class ZapretApp:
         win.columnconfigure(0, weight=1)
         win.rowconfigure(1, weight=1)
         body.columnconfigure(0, weight=1)
-        body.rowconfigure(10, weight=1)  # console stretches
+        body.rowconfigure(11, weight=1)  # console stretches
 
         def section(row, text):
             tk.Label(body, text=text, bg=self.BG, fg=self.MUTED,
@@ -569,30 +595,35 @@ class ZapretApp:
         self.btn_check_ver = ttk.Button(
             body, text="Check Version",
             command=lambda: threading.Thread(target=self._on_check_version, daemon=True).start())
-        self.btn_check_ver.grid(row=3, column=0, sticky="ew", pady=(3, 12))
+        self.btn_check_ver.grid(row=3, column=0, sticky="ew", pady=3)
 
-        section(4, "Utilities")
+        self.btn_reinstall_core = ttk.Button(
+            body, text="Reinstall Core",
+            command=self._on_reinstall_core)
+        self.btn_reinstall_core.grid(row=4, column=0, sticky="ew", pady=(3, 12))
+
+        section(5, "Utilities")
         self.btn_diag = ttk.Button(body, text="Run Diagnostics",
                                    command=self._on_diagnostics)
-        self.btn_diag.grid(row=5, column=0, sticky="ew", pady=3)
+        self.btn_diag.grid(row=6, column=0, sticky="ew", pady=3)
 
         self.btn_tests = ttk.Button(
             body, text="Run Tests",
             command=lambda: threading.Thread(target=self._on_run_tests, daemon=True).start())
-        self.btn_tests.grid(row=6, column=0, sticky="ew", pady=3)
+        self.btn_tests.grid(row=7, column=0, sticky="ew", pady=3)
 
         self.btn_clear_discord = ttk.Button(
             body, text="Clear Discord Cache",
             command=lambda: threading.Thread(target=self._on_clear_discord, daemon=True).start())
-        self.btn_clear_discord.grid(row=7, column=0, sticky="ew", pady=3)
+        self.btn_clear_discord.grid(row=8, column=0, sticky="ew", pady=3)
 
         self.btn_replace_fakes = ttk.Button(body, text="Replace Fakes",
                                             command=self._on_replace_fakes)
-        self.btn_replace_fakes.grid(row=8, column=0, sticky="ew", pady=(3, 10))
+        self.btn_replace_fakes.grid(row=9, column=0, sticky="ew", pady=(3, 10))
 
         # Console header: label + clear button
         hdr = tk.Frame(body, bg=self.BG)
-        hdr.grid(row=9, column=0, sticky="ew", pady=(4, 2))
+        hdr.grid(row=10, column=0, sticky="ew", pady=(4, 2))
         hdr.columnconfigure(0, weight=1)
         tk.Label(hdr, text="Console", bg=self.BG, fg=self.MUTED,
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
@@ -604,7 +635,7 @@ class ZapretApp:
             bg=self.CARD_HI, fg=self.MUTED, insertbackground=self.FG,
             font=("Consolas", 9), relief="flat", padx=8, pady=6,
             highlightthickness=0)
-        self.log_text.grid(row=10, column=0, sticky="nsew")
+        self.log_text.grid(row=11, column=0, sticky="nsew")
         self.log_text.tag_config("ok", foreground=self.GREEN)
         self.log_text.tag_config("err", foreground=self.RED)
 
@@ -1177,9 +1208,16 @@ class ZapretApp:
                 self._log_ok("You have the latest version.")
             else:
                 self._log("Update available!")
-                if messagebox.askyesno("GATE", f"Version {result['remote']} is available.\n\nDownload from {result['download_url']}?"):
-                    import webbrowser
-                    webbrowser.open(result["download_url"])
+                if messagebox.askyesno(
+                        "GATE",
+                        f"Version {result['remote']} is available.\n\n"
+                        "Download and install it now?"):
+                    # The dialog must be created on the UI thread.
+                    self.root.after(0, lambda: (
+                        self._download_core_dialog(
+                            "Update core",
+                            f"Updating to version {result['remote']}\u2026")
+                        and self._core_installed_ok()))
         finally:
             self.btn_check_ver.config(state="normal", text="Check Version")
             self._update_status_ui()
