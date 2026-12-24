@@ -63,6 +63,12 @@ python -m PyInstaller --noconfirm --onefile --noconsole --name GATE \
 
 Готовый файл появится в `zapret-manager/dist/GATE.exe`. Для запуска из исходников (dev-режим) достаточно `python main.py` — если рядом лежит папка `zapret-discord-youtube`, приоритет у неё.
 
+## Обновление приложения
+
+GATE умеет обновлять сам себя: кнопка **Update App** (окно Tools → Updates) сравнивает версию в `backend.py` (`APP_VERSION`) с последним релизом [TheSsora/GATE](https://github.com/TheSsora/GATE/releases), скачивает новый `GATE.exe`, подменяет текущий файл и предлагает перезапуск. Старый exe сохраняется как `GATE.exe.old` и удаляется при следующем запуске.
+
+> ⚠️ При каждом новом релизе нужно: 1) увеличить `APP_VERSION` в `backend.py`, 2) пересобрать `GATE.exe`, 3) опубликовать релиз с тегом `vX.Y.Z` и ассетом `GATE.exe`.
+
 ## Upstream и благодарности
 
 - [zapret](https://github.com/bol-van/zapret) — сам движок обхода DPI (автор bol-van)

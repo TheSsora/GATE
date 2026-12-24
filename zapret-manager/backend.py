@@ -1176,6 +1176,162 @@ def check_updates() -> dict:
 
 
 # ---------------------------------------------------------------------------
+# App self-update (GATE.exe itself, from TheSsora/GATE releases)
+# ---------------------------------------------------------------------------
+
+APP_REPO = "TheSsora/GATE"
+# Bump together with every release. Used as the "local" version.
+APP_VERSION = "1.0.0"
+
+
+def is_frozen() -> bool:
+    """True when running as a packaged exe (PyInstaller), False in dev mode."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def _version_tuple(v: str) -> tuple:
+    """'v1.2.3' / '1.2.3-beta' -> (1, 2, 3). Non-numeric parts ignored."""
+    parts = []
+    for p in v.lstrip("vV").split("-")[0].split("."):
+        try:
+            parts.append(int(p))
+        except ValueError:
+            break
+    return tuple(parts)
+
+
+def check_app_update() -> dict:
+    """Compare APP_VERSION with the latest GATE release on GitHub."""
+    import json
+    import urllib.request
+    try:
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{APP_REPO}/releases/latest",
+            headers={"User-Agent": "GATE",
+                     "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.load(resp)
+    except Exception:
+        return {"ok": False, "output": "Failed to fetch version info."}
+
+    remote = (data.get("tag_name") or "").lstrip("vV")
+    if not remote:
+        return {"ok": False, "output": "Latest release has no version tag."}
+
+    download_url = ""
+    for asset in data.get("assets") or []:
+        if asset.get("name", "").lower() == "gate.exe":
+            download_url = asset.get("browser_download_url", "")
+            break
+
+    return {
+        "ok": True,
+        "frozen": is_frozen(),
+        "local": APP_VERSION,
+        "remote": remote,
+        "up_to_date": _version_tuple(APP_VERSION) >= _version_tuple(remote),
+        "download_url": download_url,
+        "release_url": f"https://github.com/{APP_REPO}/releases/tag/{data.get('tag_name')}",
+        "notes": data.get("body") or "",
+    }
+
+
+def download_app_update(download_url: str, progress_cb=None) -> dict:
+    """
+    Download the new GATE.exe next to the running one (as GATE.exe.new).
+    Returns {'ok': bool, 'path': str, 'output': str}. Synchronous.
+    """
+    import urllib.request
+
+    if not is_frozen():
+        return {"ok": False, "path": "",
+                "output": "Self-update is only available in the packaged "
+                          "GATE.exe (not in dev mode)."}
+    if not download_url:
+        return {"ok": False, "path": "",
+                "output": "The latest release has no GATE.exe asset."}
+
+    target = Path(str(Path(sys.executable)) + ".new")
+    try:
+        req = urllib.request.Request(download_url,
+                                     headers={"User-Agent": "GATE"})
+        with urllib.request.urlopen(req, timeout=60) as resp, \
+                open(target, "wb") as fh:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                done += len(chunk)
+                if progress_cb:
+                    if total:
+                        progress_cb(done * 100 // total,
+                                    f"Downloading\u2026 {done // 1024} / "
+                                    f"{total // 1024} KB")
+                    else:
+                        progress_cb(-1,
+                                    f"Downloading\u2026 {done // 1024} KB")
+        if target.stat().st_size == 0:
+            target.unlink(missing_ok=True)
+            return {"ok": False, "path": "",
+                    "output": "Downloaded file is empty."}
+        return {"ok": True, "path": str(target), "output": "Download complete."}
+    except Exception as e:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {"ok": False, "path": "", "output": str(e)}
+
+
+def apply_app_update(new_exe: str) -> dict:
+    """
+    Swap the running exe with the downloaded one.
+    Windows allows renaming a running executable, so:
+      GATE.exe -> GATE.exe.old,  GATE.exe.new -> GATE.exe.
+    The .old file is removed on the next start (see cleanup_old_update).
+    """
+    current = Path(sys.executable)
+    old = Path(str(current) + ".old")
+    new = Path(new_exe)
+    try:
+        old.unlink(missing_ok=True)
+        current.rename(old)          # works while the exe is running
+        new.rename(current)          # same directory -> atomic rename
+    except OSError as e:
+        # Try to roll back if the first rename succeeded but the second failed.
+        try:
+            if old.exists() and not current.exists():
+                old.rename(current)
+        except OSError:
+            pass
+        return {"ok": False,
+                "output": f"Could not replace the executable:\n{e}\n\n"
+                          "You can download the new version manually and "
+                          "run it over the old one."}
+    return {"ok": True, "output": "Update applied."}
+
+
+def restart_app() -> None:
+    """Launch the (updated) executable and quit the current instance."""
+    subprocess.Popen([sys.executable])
+    os._exit(0)
+
+
+def cleanup_old_update() -> None:
+    """Remove a leftover GATE.exe.old from a previous self-update (on start)."""
+    if not is_frozen():
+        return
+    old = Path(str(Path(sys.executable)) + ".old")
+    try:
+        old.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------------------
 # Diagnostics
 # ---------------------------------------------------------------------------
 

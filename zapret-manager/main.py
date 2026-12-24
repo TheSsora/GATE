@@ -168,6 +168,9 @@ class ZapretApp:
 
         self.zapret_dir = backend.get_zapret_dir()
 
+        # Remove a leftover GATE.exe.old from a previous self-update.
+        backend.cleanup_old_update()
+
         # State (init first)
         self.strategies = []
         self.selected_strategy = tk.StringVar(value="")
@@ -214,10 +217,11 @@ class ZapretApp:
         return self._download_core_dialog("First run setup",
                                           "Downloading zapret core\u2026")
 
-    def _download_core_dialog(self, title: str, subtitle: str) -> bool:
-        """Show a progress dialog and download/replace the zapret core.
+    def _progress_dialog(self, title: str, subtitle: str, task) -> bool:
+        """Show a borderless progress dialog and run a blocking task on it.
+        task(progress_cb) must return {'ok': bool, 'output': str}.
         Run on the UI thread (the dialog pumps events itself).
-        Returns True on success."""
+        On failure an error messagebox with the task output is shown."""
         dlg = tk.Toplevel(self.root)
         dlg.title("GATE Setup")
         dlg.configure(bg=self.BG)
@@ -267,7 +271,7 @@ class ZapretApp:
             self.root.update_idletasks()
 
         # Force the dialog to be mapped and painted BEFORE the blocking
-        # download starts — otherwise it may never appear on screen.
+        # task starts — otherwise it may never appear on screen.
         dlg.deiconify()
         dlg.lift()
         try:
@@ -276,24 +280,10 @@ class ZapretApp:
             pass
         self.root.update()
 
-        # Force-stop any active strategy first so core files
-        # (winws2.exe / WinDivert driver) are not locked during the swap.
-        status.config(text="Stopping active strategy\u2026")
-        self.root.update()
-        stop = backend.stop_for_core_update()
-        if not stop["ok"]:
-            dlg.destroy()
-            messagebox.showerror(
-                "GATE \u2014 Stop failed",
-                "Could not stop the running zapret strategy:\n\n"
-                f"{stop['output']}\n\n"
-                "Stop it manually and try again.")
-            return False
-
         t0 = time.monotonic()
-        result = backend.download_core(progress_cb=progress)
+        result = task(progress)
 
-        # Keep the dialog visible briefly so a fast download is still seen.
+        # Keep the dialog visible briefly so a fast task is still seen.
         elapsed = time.monotonic() - t0
         if elapsed < 0.8:
             dlg.after(int((0.8 - elapsed) * 1000), dlg.destroy)
@@ -301,13 +291,87 @@ class ZapretApp:
         dlg.destroy()
 
         if not result["ok"]:
-            messagebox.showerror(
-                "GATE \u2014 Download failed",
-                "Could not download the zapret core:\n\n"
-                f"{result['output']}\n\n"
-                "Check your internet connection and try again.")
+            messagebox.showerror("GATE \u2014 Error", result["output"])
             return False
         return True
+
+    def _download_core_dialog(self, title: str, subtitle: str) -> bool:
+        """Download/replace the zapret core inside a progress dialog."""
+        def task(progress_cb):
+            # Force-stop any active strategy first so core files
+            # (winws2.exe / WinDivert driver) are not locked during the swap.
+            progress_cb(-1, "Stopping active strategy\u2026")
+            self.root.update()
+            stop = backend.stop_for_core_update()
+            if not stop["ok"]:
+                return {"ok": False,
+                        "output": "Could not stop the running zapret "
+                                  f"strategy:\n\n{stop['output']}\n\n"
+                                  "Stop it manually and try again."}
+            r = backend.download_core(progress_cb=progress_cb)
+            if not r["ok"]:
+                return {"ok": False,
+                        "output": "Could not download the zapret core:\n\n"
+                                  f"{r['output']}\n\n"
+                                  "Check your internet connection and "
+                                  "try again."}
+            return r
+        return self._progress_dialog(title, subtitle, task)
+
+    # ------------------------------------------------------------------
+    # App self-update (GATE.exe itself)
+    # ------------------------------------------------------------------
+    def _on_update_app(self):
+        self.btn_update_app.config(state="disabled", text="Checking...")
+        self.root.update_idletasks()
+        self._log("Checking for GATE updates...")
+        try:
+            res = backend.check_app_update()
+        finally:
+            self.btn_update_app.config(state="normal", text="Update App")
+        if not res["ok"]:
+            self._log_err(res["output"])
+            return
+        self._log(f"Installed: v{res['local']}  |  Latest: v{res['remote']}")
+        if res["up_to_date"]:
+            self._log_ok("You are running the latest version.")
+            return
+        if not res["frozen"]:
+            self._log("Self-update is only available in the packaged "
+                      "GATE.exe (not in dev mode).")
+            return
+        if not messagebox.askyesno(
+                "GATE",
+                f"Version {res['remote']} is available "
+                f"(you have {res['local']}).\n\n"
+                "Download and install it now? GATE will restart to "
+                "finish the update.\n\nContinue?"):
+            return
+        # Dialogs must be created on the UI thread.
+        self.root.after(0, lambda: self._do_update_app(res))
+
+    def _do_update_app(self, res):
+        url = res["download_url"]
+
+        def task(progress_cb):
+            r = backend.download_app_update(url, progress_cb=progress_cb)
+            if not r["ok"]:
+                return {"ok": False,
+                        "output": "Could not download the update:\n\n"
+                                  f"{r['output']}"}
+            ap = backend.apply_app_update(r["path"])
+            if not ap["ok"]:
+                return {"ok": False, "output": ap["output"]}
+            return {"ok": True, "output": ""}
+
+        if not self._progress_dialog("Update GATE",
+                                     f"Updating to version "
+                                     f"{res['remote']}\u2026", task):
+            return
+        self._log_ok(f"GATE updated to v{res['remote']}.")
+        if messagebox.askyesno("GATE",
+                               "Update installed.\n\nRestart GATE now?"):
+            backend.restart_app()
 
     def _core_installed_ok(self) -> bool:
         """Post-download housekeeping shared by install/update/reinstall."""
@@ -618,7 +682,7 @@ class ZapretApp:
         win.columnconfigure(0, weight=1)
         win.rowconfigure(1, weight=1)
         body.columnconfigure(0, weight=1)
-        body.rowconfigure(11, weight=1)  # console stretches
+        body.rowconfigure(12, weight=1)  # console stretches
 
         def section(row, text):
             tk.Label(body, text=text, bg=self.BG, fg=self.MUTED,
@@ -640,33 +704,38 @@ class ZapretApp:
             command=lambda: threading.Thread(target=self._on_check_version, daemon=True).start())
         self.btn_check_ver.grid(row=3, column=0, sticky="ew", pady=3)
 
+        self.btn_update_app = ttk.Button(
+            body, text="Update App",
+            command=lambda: threading.Thread(target=self._on_update_app, daemon=True).start())
+        self.btn_update_app.grid(row=4, column=0, sticky="ew", pady=3)
+
         self.btn_reinstall_core = ttk.Button(
             body, text="Reinstall Core",
             command=self._on_reinstall_core)
-        self.btn_reinstall_core.grid(row=4, column=0, sticky="ew", pady=(3, 12))
+        self.btn_reinstall_core.grid(row=5, column=0, sticky="ew", pady=(3, 12))
 
-        section(5, "Utilities")
+        section(6, "Utilities")
         self.btn_diag = ttk.Button(body, text="Run Diagnostics",
                                    command=self._on_diagnostics)
-        self.btn_diag.grid(row=6, column=0, sticky="ew", pady=3)
+        self.btn_diag.grid(row=7, column=0, sticky="ew", pady=3)
 
         self.btn_tests = ttk.Button(
             body, text="Run Tests",
             command=lambda: threading.Thread(target=self._on_run_tests, daemon=True).start())
-        self.btn_tests.grid(row=7, column=0, sticky="ew", pady=3)
+        self.btn_tests.grid(row=8, column=0, sticky="ew", pady=3)
 
         self.btn_clear_discord = ttk.Button(
             body, text="Clear Discord Cache",
             command=lambda: threading.Thread(target=self._on_clear_discord, daemon=True).start())
-        self.btn_clear_discord.grid(row=8, column=0, sticky="ew", pady=3)
+        self.btn_clear_discord.grid(row=9, column=0, sticky="ew", pady=3)
 
         self.btn_replace_fakes = ttk.Button(body, text="Replace Fakes",
                                             command=self._on_replace_fakes)
-        self.btn_replace_fakes.grid(row=9, column=0, sticky="ew", pady=(3, 10))
+        self.btn_replace_fakes.grid(row=10, column=0, sticky="ew", pady=(3, 10))
 
         # Console header: label + clear button
         hdr = tk.Frame(body, bg=self.BG)
-        hdr.grid(row=10, column=0, sticky="ew", pady=(4, 2))
+        hdr.grid(row=11, column=0, sticky="ew", pady=(4, 2))
         hdr.columnconfigure(0, weight=1)
         tk.Label(hdr, text="Console", bg=self.BG, fg=self.MUTED,
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
