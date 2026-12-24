@@ -7,6 +7,7 @@ import ctypes
 import os
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 from pathlib import Path
@@ -265,7 +266,24 @@ class ZapretApp:
             status.config(text=text)
             self.root.update_idletasks()
 
+        # Force the dialog to be mapped and painted BEFORE the blocking
+        # download starts — otherwise it may never appear on screen.
+        dlg.deiconify()
+        dlg.lift()
+        try:
+            dlg.focus_force()
+        except tk.TclError:
+            pass
+        self.root.update()
+
+        t0 = time.monotonic()
         result = backend.download_core(progress_cb=progress)
+
+        # Keep the dialog visible briefly so a fast download is still seen.
+        elapsed = time.monotonic() - t0
+        if elapsed < 0.8:
+            dlg.after(int((0.8 - elapsed) * 1000), dlg.destroy)
+            self.root.wait_window(dlg)
         dlg.destroy()
 
         if not result["ok"]:
