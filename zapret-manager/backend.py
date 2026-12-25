@@ -407,7 +407,10 @@ def ensure_user_lists(zapret_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def list_strategies(zapret_dir: Path) -> list[str]:
-    """Return sorted list of .bat files (excluding service*.bat)."""
+    """Return sorted list of .bat files (excluding service*.bat).
+    Empty list when the core directory does not exist."""
+    if not zapret_dir.exists():
+        return []
     bats = [
         f.name for f in zapret_dir.iterdir()
         if f.is_file()

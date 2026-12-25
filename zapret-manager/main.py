@@ -178,12 +178,14 @@ class ZapretApp:
         # UI build
         self._setup_theme()
 
-        # First run: install the zapret core before building the UI
-        if not backend.core_installed():
-            if not self._install_core_wizard():
-                self.root.destroy()
-                return
-            self.zapret_dir = backend.get_zapret_dir()
+        # First run: try to install the zapret core before building the UI.
+        # On failure (offline, etc.) the app still starts — the user can
+        # retry the install from Tools → Reinstall Core.
+        self.core_ok = backend.core_installed()
+        if not self.core_ok:
+            self._install_core_wizard()
+            self.core_ok = backend.core_installed()
+        self.zapret_dir = backend.get_zapret_dir()
 
         self._build_ui()
         self._create_tools_win()
@@ -375,6 +377,7 @@ class ZapretApp:
 
     def _core_installed_ok(self) -> bool:
         """Post-download housekeeping shared by install/update/reinstall."""
+        self.core_ok = True
         self._log_ok("Core installed successfully.")
         self.zapret_dir = backend.get_zapret_dir()
         self._refresh_strategies()
@@ -1030,7 +1033,13 @@ class ZapretApp:
         """Run the selected strategy as a standalone winws2.exe process."""
         bat = self.selected_strategy.get()
         if not bat:
-            messagebox.showwarning("GATE", "Select a strategy first.")
+            if not getattr(self, "core_ok", True):
+                messagebox.showwarning(
+                    "GATE",
+                    "The zapret core is not installed.\n\n"
+                    "Open Tools \u2192 Reinstall Core to download it.")
+            else:
+                messagebox.showwarning("GATE", "Select a strategy first.")
             return
         self._power_busy = True
         self.power_status_label.config(text="Starting\u2026", fg=self.ORANGE)
@@ -1080,6 +1089,9 @@ class ZapretApp:
             "NOT_INSTALLED": ("Not installed", self.MUTED),
         }
         text, color = labels.get(state, (state.replace("_", " "), self.MUTED))
+        core_ok = getattr(self, "core_ok", True)
+        if not core_ok:
+            text, color = "Core missing", self.ORANGE
         if not self._power_busy:
             self.power_status_label.config(text=text, fg=color)
 
@@ -1107,7 +1119,10 @@ class ZapretApp:
             fg=self.ACCENT if strategy else self.MUTED)
 
         # Header status pill
-        if state == "RUNNING":
+        if not core_ok:
+            self.pill.config(text=" \u25cf core missing ", fg="#33240e",
+                             bg=self.ORANGE)
+        elif state == "RUNNING":
             self.pill.config(text=" \u25cf running ", fg="#0f2a1c", bg=self.GREEN)
         elif "PENDING" in state:
             self.pill.config(text=" \u25cf pending ", fg="#33240e", bg=self.ORANGE)
