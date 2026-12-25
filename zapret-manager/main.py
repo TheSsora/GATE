@@ -1503,13 +1503,26 @@ def main():
         _warn_no_admin()
         return 1
 
-    if not backend.get_zapret_dir().exists():
-        print(f"zapret-discord-youtube folder not found at: {backend.get_zapret_dir()}")
-        return 1
+    # NOTE: a missing core folder is NOT a startup error — the app builds
+    # its UI and offers to install the core (first-run wizard / Tools).
 
-    root = tk.Tk()
-    app = ZapretApp(root)
-    root.mainloop()
+    try:
+        root = tk.Tk()
+        app = ZapretApp(root)
+        root.mainloop()
+    except Exception:
+        # --noconsole build: surface startup crashes instead of dying silently.
+        import traceback
+        log = backend._app_data_dir() / "error.log"
+        try:
+            log.write_text(traceback.format_exc(), encoding="utf-8")
+        except OSError:
+            pass
+        tk.messagebox.showerror(
+            "GATE \u2014 Startup error",
+            "GATE failed to start. Details saved to:\n"
+            f"{log}")
+        return 1
     return 0
 
 
