@@ -980,6 +980,9 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
 
     enable_tcp_timestamps()
 
+    # WinDivert driver must be available for winws2 to capture traffic.
+    _ensure_windivert_running()
+
     # Kill leftover direct process (only safe when no service exists,
     # otherwise we would kill the service's own winws2).
     if not _service_exists("zapret"):
@@ -1059,6 +1062,16 @@ def _stop_windivert_service() -> tuple[bool, str]:
         return True, "WinDivert stopped"
     return False, f"Failed to stop WinDivert: " \
         f"{(r.stderr or r.stdout or '').strip()}"
+
+
+def _ensure_windivert_running() -> bool:
+    """Start the WinDivert driver service if it is installed but stopped.
+    Missing service is fine — winws2 can install its own driver."""
+    state = _service_state("WinDivert")
+    if state is None or state == "RUNNING":
+        return True
+    r = _run(["net", "start", "WinDivert"], timeout=60)
+    return r.returncode == 0
 
 
 def stop_strategy_direct() -> dict[str, str]:
