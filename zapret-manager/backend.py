@@ -1066,22 +1066,27 @@ def _stop_windivert_service() -> tuple[bool, str]:
     state = _service_state("WinDivert")
     if state is None:
         return True, ""
+    # Best-effort stop, same as service.bat: the driver may already be
+    # going down (winws2 was just killed) and net stop can fail harmlessly.
     if state in ("RUNNING", "START_PENDING", "STOP_PENDING", "PAUSED"):
-        r = _run(["net", "stop", "WinDivert"], timeout=60)
-        if r.returncode != 0:
-            return False, f"Failed to stop WinDivert: " \
-                f"{(r.stderr or r.stdout or '').strip()}"
+        _run(["net", "stop", "WinDivert"], timeout=60)
         time.sleep(0.5)  # let the driver release handles
     d = _run(["sc", "delete", "WinDivert"], timeout=30)
-    # delete may be deferred while handles are still open — wait until the
-    # service is really gone (max ~5 s), then give up silently: the launch
-    # path clears leftovers anyway.
-    for _ in range(10):
+    # rc 0 = delete requested; rc 1072 = already marked for deletion by an
+    # earlier delete — both mean "SCM is removing it", just wait it out.
+    delete_initiated = d.returncode in (0, 1072)
+    # Deletion is deferred while handles are open (the killed winws2's
+    # driver may still hold one). Poll up to ~12 s for the service to
+    # really disappear.
+    for _ in range(24):
         if _service_state("WinDivert") is None:
             return True, "WinDivert stopped and removed"
         time.sleep(0.5)
-    if d.returncode == 0:
-        return True, "WinDivert stopped"
+    if delete_initiated:
+        # The driver process is dead and SCM will finish the cleanup on its
+        # own — the launch path waits for leftovers before starting winws2.
+        # Not a failure: failing here would wedge the UI stop state.
+        return True, "WinDivert stopped (service cleanup pending)"
     return False, "Failed to remove WinDivert service: " \
         f"{(d.stderr or d.stdout or '').strip()}"
 
@@ -1099,7 +1104,7 @@ def _ensure_windivert_running() -> bool:
     return r.returncode == 0
 
 
-def _clear_windivert_service(timeout_s: float = 8.0) -> None:
+def _clear_windivert_service(timeout_s: float = 20.0) -> None:
     """Remove any leftover WinDivert driver service and wait until it is
     really gone.
 
