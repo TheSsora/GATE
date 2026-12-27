@@ -948,12 +948,18 @@ def start_service() -> dict[str, str]:
 
 
 def stop_service() -> dict[str, str]:
-    """Stop the zapret Windows service."""
+    """Stop the zapret Windows service and the WinDivert driver service."""
     if not _service_exists("zapret"):
         return {"ok": "0", "output": "Service 'zapret' is not installed."}
     r = _run(["sc", "stop", "zapret"], timeout=60)
     out = ((r.stdout or "") + (r.stderr or "")).strip()
-    return {"ok": "1" if r.returncode == 0 else "0", "output": out}
+    ok = r.returncode == 0
+
+    wd_ok, wd_msg = _stop_windivert_service()
+    if wd_msg:
+        out = f"{out}\n{wd_msg}" if out else wd_msg
+    ok = ok and wd_ok
+    return {"ok": "1" if ok else "0", "output": out}
 
 
 def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
@@ -1040,11 +1046,32 @@ def get_last_direct_strategy() -> str:
         return ""
 
 
+def _stop_windivert_service() -> tuple[bool, str]:
+    """Stop the WinDivert driver service if it is installed and running.
+    Returns (stopped_ok, message). Missing service is not an error."""
+    state = _service_state("WinDivert")
+    if state is None:
+        return True, ""
+    if state not in ("RUNNING", "START_PENDING", "STOP_PENDING", "PAUSED"):
+        return True, ""
+    r = _run(["net", "stop", "WinDivert"], timeout=60)
+    if r.returncode == 0:
+        return True, "WinDivert stopped"
+    return False, f"Failed to stop WinDivert: " \
+        f"{(r.stderr or r.stdout or '').strip()}"
+
+
 def stop_strategy_direct() -> dict[str, str]:
-    """Stop a directly-run winws2.exe process (no service involved)."""
+    """Stop a directly-run winws2.exe process and the WinDivert service."""
     r = _run(["taskkill", "/IM", "winws2.exe", "/F"])
     out = ((r.stdout or "") + (r.stderr or "")).strip()
-    return {"ok": "1" if r.returncode == 0 else "0", "output": out}
+    ok = r.returncode == 0
+
+    wd_ok, wd_msg = _stop_windivert_service()
+    if wd_msg:
+        out = f"{out}\n{wd_msg}" if out else wd_msg
+    ok = ok and wd_ok
+    return {"ok": "1" if ok else "0", "output": out}
 
 
 def stop_for_core_update() -> dict[str, str]:
@@ -1070,6 +1097,12 @@ def stop_for_core_update() -> dict[str, str]:
         else:
             ok = False
             msgs.append("Failed to stop winws2.exe")
+
+    wd_ok, wd_msg = _stop_windivert_service()
+    if wd_msg:
+        msgs.append(wd_msg)
+    if not wd_ok:
+        ok = False
 
     if not msgs:
         msgs.append("Nothing was running.")
