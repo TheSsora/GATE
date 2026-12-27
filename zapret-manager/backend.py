@@ -1052,18 +1052,29 @@ def get_last_direct_strategy() -> str:
 
 
 def _stop_windivert_service() -> tuple[bool, str]:
-    """Stop the WinDivert driver service if it is installed and running.
-    Returns (stopped_ok, message). Missing service is not an error."""
+    """Stop the WinDivert driver service and remove it.
+
+    The WinDivert DLL inside winws2.exe manages this service itself:
+    it installs it on launch and removes it on clean exit. Leaving a
+    stopped service behind breaks the next WinDivertOpen (error 1058),
+    so a full stop must also delete the service — the next winws2 run
+    will install a fresh driver, exactly like the normal cycle."""
     state = _service_state("WinDivert")
     if state is None:
         return True, ""
-    if state not in ("RUNNING", "START_PENDING", "STOP_PENDING", "PAUSED"):
-        return True, ""
-    r = _run(["net", "stop", "WinDivert"], timeout=60)
-    if r.returncode == 0:
-        return True, "WinDivert stopped"
-    return False, f"Failed to stop WinDivert: " \
-        f"{(r.stderr or r.stdout or '').strip()}"
+    if state in ("RUNNING", "START_PENDING", "STOP_PENDING", "PAUSED"):
+        r = _run(["net", "stop", "WinDivert"], timeout=60)
+        if r.returncode != 0:
+            return False, f"Failed to stop WinDivert: " \
+                f"{(r.stderr or r.stdout or '').strip()}"
+        time.sleep(0.5)  # let the driver release handles
+    for attempt in range(2):
+        d = _run(["sc", "delete", "WinDivert"], timeout=30)
+        if d.returncode == 0:
+            return True, "WinDivert stopped and removed"
+        time.sleep(1.0)
+    return False, "Failed to remove WinDivert service: " \
+        f"{(d.stderr or d.stdout or '').strip()}"
 
 
 def _ensure_windivert_running() -> bool:
