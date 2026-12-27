@@ -980,13 +980,17 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
 
     enable_tcp_timestamps()
 
-    # WinDivert driver must be available for winws2 to capture traffic.
-    _ensure_windivert_running()
-
     # Kill leftover direct process (only safe when no service exists,
     # otherwise we would kill the service's own winws2).
     if not _service_exists("zapret"):
         _run(["taskkill", "/IM", "winws2.exe", "/F"])
+
+    # WinDivert driver must be available for winws2 to capture traffic.
+    # A leftover service (stopped or marked-for-deletion) breaks the next
+    # WinDivertOpen — clear it so winws2 installs a fresh driver.
+    _clear_windivert_service()
+    if _service_state("WinDivert") is not None:
+        _ensure_windivert_running()
 
     # Unescape quotes for direct CreateProcess (they were escaped for sc binPath)
     args = parsed_args.replace('\\"', '"')
@@ -1068,11 +1072,16 @@ def _stop_windivert_service() -> tuple[bool, str]:
             return False, f"Failed to stop WinDivert: " \
                 f"{(r.stderr or r.stdout or '').strip()}"
         time.sleep(0.5)  # let the driver release handles
-    for attempt in range(2):
-        d = _run(["sc", "delete", "WinDivert"], timeout=30)
-        if d.returncode == 0:
+    d = _run(["sc", "delete", "WinDivert"], timeout=30)
+    # delete may be deferred while handles are still open — wait until the
+    # service is really gone (max ~5 s), then give up silently: the launch
+    # path clears leftovers anyway.
+    for _ in range(10):
+        if _service_state("WinDivert") is None:
             return True, "WinDivert stopped and removed"
-        time.sleep(1.0)
+        time.sleep(0.5)
+    if d.returncode == 0:
+        return True, "WinDivert stopped"
     return False, "Failed to remove WinDivert service: " \
         f"{(d.stderr or d.stdout or '').strip()}"
 
@@ -1088,6 +1097,27 @@ def _ensure_windivert_running() -> bool:
     _run(["sc", "config", "WinDivert", "start=", "demand"], timeout=30)
     r = _run(["net", "start", "WinDivert"], timeout=60)
     return r.returncode == 0
+
+
+def _clear_windivert_service(timeout_s: float = 8.0) -> None:
+    """Remove any leftover WinDivert driver service and wait until it is
+    really gone.
+
+    sc delete on a service with open handles is deferred: the service stays
+    "marked for deletion" until the last handle closes, and a leftover
+    (stopped or marked) service makes the next winws2 WinDivertOpen fail
+    with error 1058. winws2's WinDivert DLL installs a fresh driver itself
+    when no service exists — that is the proven-working state."""
+    # Never touch the driver while the zapret service owns it.
+    if _service_state("zapret") in ("RUNNING", "START_PENDING", "STOP_PENDING"):
+        return
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if _service_state("WinDivert") is None:
+            return
+        _run(["net", "stop", "WinDivert"], timeout=30)
+        _run(["sc", "delete", "WinDivert"], timeout=30)
+        time.sleep(0.5)
 
 
 def stop_strategy_direct() -> dict[str, str]:
