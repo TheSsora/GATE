@@ -1028,7 +1028,9 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
                 tail = ": " + content[-300:]
         except OSError:
             pass
-    return {"ok": "0", "output": f"winws2.exe exited immediately{tail} — check the strategy arguments."}
+    wd_state = _service_state("WinDivert") or "not installed"
+    return {"ok": "0", "output": f"winws2.exe exited immediately{tail} "
+            f"(WinDivert: {wd_state}) — check the strategy arguments."}
 
 
 _LAST_DIRECT_FILE = _app_data_dir() / "last_direct.txt"
@@ -1070,6 +1072,9 @@ def _ensure_windivert_running() -> bool:
     state = _service_state("WinDivert")
     if state is None or state == "RUNNING":
         return True
+    # A disabled service can never be started (error 1058) and blocks
+    # winws2's WinDivertOpen — re-enable it as demand-start first.
+    _run(["sc", "config", "WinDivert", "start=", "demand"], timeout=30)
     r = _run(["net", "start", "WinDivert"], timeout=60)
     return r.returncode == 0
 
