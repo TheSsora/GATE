@@ -985,12 +985,10 @@ def run_strategy_direct(zapret_dir: Path, bat_name: str) -> dict[str, str]:
     if not _service_exists("zapret"):
         _run(["taskkill", "/IM", "winws2.exe", "/F"])
 
-    # WinDivert driver must be available for winws2 to capture traffic.
-    # A leftover service (stopped or marked-for-deletion) breaks the next
-    # WinDivertOpen — clear it so winws2 installs a fresh driver.
-    _clear_windivert_service()
-    if _service_state("WinDivert") is not None:
-        _ensure_windivert_running()
+    # WinDivert driver must be available for winws2 to capture traffic:
+    # either a startable/running service, or none at all (winws2 installs
+    # a fresh driver itself). A broken unstartable service is repaired.
+    _ensure_windivert_running()
 
     # Unescape quotes for direct CreateProcess (they were escaped for sc binPath)
     args = parsed_args.replace('\\"', '"')
@@ -1056,73 +1054,68 @@ def get_last_direct_strategy() -> str:
 
 
 def _stop_windivert_service() -> tuple[bool, str]:
-    """Stop the WinDivert driver service and remove it.
+    """Stop the WinDivert driver service WITHOUT deleting it.
 
-    The WinDivert DLL inside winws2.exe manages this service itself:
-    it installs it on launch and removes it on clean exit. Leaving a
-    stopped service behind breaks the next WinDivertOpen (error 1058),
-    so a full stop must also delete the service — the next winws2 run
-    will install a fresh driver, exactly like the normal cycle."""
+    The service is deliberately left installed: WinDivert's DLL expects
+    an existing service to be startable. Deleting it creates a
+    "marked for deletion" window during which the DLL's StartServiceW
+    fails with error 1058 and winws2 dies. Stopping the service unloads
+    the driver and releases all captures; the next launch simply starts
+    it again (see _ensure_windivert_running)."""
     state = _service_state("WinDivert")
     if state is None:
         return True, ""
-    # Best-effort stop, same as service.bat: the driver may already be
-    # going down (winws2 was just killed) and net stop can fail harmlessly.
     if state in ("RUNNING", "START_PENDING", "STOP_PENDING", "PAUSED"):
         _run(["net", "stop", "WinDivert"], timeout=60)
-        time.sleep(0.5)  # let the driver release handles
-    d = _run(["sc", "delete", "WinDivert"], timeout=30)
-    # rc 0 = delete requested; rc 1072 = already marked for deletion by an
-    # earlier delete — both mean "SCM is removing it", just wait it out.
-    delete_initiated = d.returncode in (0, 1072)
-    # Deletion is deferred while handles are open (the killed winws2's
-    # driver may still hold one). Poll up to ~12 s for the service to
-    # really disappear.
-    for _ in range(24):
-        if _service_state("WinDivert") is None:
-            return True, "WinDivert stopped and removed"
-        time.sleep(0.5)
-    if delete_initiated:
-        # The driver process is dead and SCM will finish the cleanup on its
-        # own — the launch path waits for leftovers before starting winws2.
-        # Not a failure: failing here would wedge the UI stop state.
-        return True, "WinDivert stopped (service cleanup pending)"
-    return False, "Failed to remove WinDivert service: " \
-        f"{(d.stderr or d.stdout or '').strip()}"
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            state = _service_state("WinDivert")
+            if state in (None, "STOPPED"):
+                return True, "WinDivert stopped"
+            time.sleep(0.5)
+        # Driver still loading/unloading or stop refused — not fatal: a
+        # loaded driver never blocks the next winws2 launch, it just
+        # reuses the existing device.
+        return True, "WinDivert stop timed out (driver still active)"
+    return True, ""
 
 
 def _ensure_windivert_running() -> bool:
-    """Start the WinDivert driver service if it is installed but stopped.
-    Missing service is fine — winws2 can install its own driver."""
+    """Make sure winws2 will be able to get a WinDivert driver.
+
+    Two valid end states:
+    - the WinDivert service exists and is RUNNING (winws2's DLL just
+      opens the already-loaded device), or
+    - no WinDivert service exists at all (the DLL installs a fresh
+      driver itself on launch).
+
+    The broken middle state is a service that exists but cannot be
+    started (disabled, or marked for deletion after an earlier sc
+    delete): the DLL's StartServiceW then fails with error 1058 and
+    winws2 dies. Repair it by starting the service, or — if it refuses
+    to start — by deleting it and waiting for the deletion to finish."""
     state = _service_state("WinDivert")
     if state is None or state == "RUNNING":
         return True
-    # A disabled service can never be started (error 1058) and blocks
-    # winws2's WinDivertOpen — re-enable it as demand-start first.
+    # Leftover stopped service: re-enable demand start and start it.
     _run(["sc", "config", "WinDivert", "start=", "demand"], timeout=30)
-    r = _run(["net", "start", "WinDivert"], timeout=60)
-    return r.returncode == 0
-
-
-def _clear_windivert_service(timeout_s: float = 20.0) -> None:
-    """Remove any leftover WinDivert driver service and wait until it is
-    really gone.
-
-    sc delete on a service with open handles is deferred: the service stays
-    "marked for deletion" until the last handle closes, and a leftover
-    (stopped or marked) service makes the next winws2 WinDivertOpen fail
-    with error 1058. winws2's WinDivert DLL installs a fresh driver itself
-    when no service exists — that is the proven-working state."""
-    # Never touch the driver while the zapret service owns it.
-    if _service_state("zapret") in ("RUNNING", "START_PENDING", "STOP_PENDING"):
-        return
-    deadline = time.time() + timeout_s
+    _run(["net", "start", "WinDivert"], timeout=60)
+    deadline = time.time() + 10.0
+    while time.time() < deadline:
+        state = _service_state("WinDivert")
+        if state is None or state == "RUNNING":
+            return True
+        time.sleep(0.5)
+    # Cannot be started (marked for deletion / broken): remove it and
+    # wait for the deletion to really complete, so winws2 can install
+    # a fresh driver instead of hitting error 1058.
+    _run(["sc", "delete", "WinDivert"], timeout=30)
+    deadline = time.time() + 15.0
     while time.time() < deadline:
         if _service_state("WinDivert") is None:
-            return
-        _run(["net", "stop", "WinDivert"], timeout=30)
-        _run(["sc", "delete", "WinDivert"], timeout=30)
+            return True
         time.sleep(0.5)
+    return False
 
 
 def stop_strategy_direct() -> dict[str, str]:
