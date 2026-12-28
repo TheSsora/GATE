@@ -1096,8 +1096,14 @@ class ZapretApp:
             self.power_status_label.config(text=text, fg=color)
 
         wd = status["windivert"]
-        wd_text = wd.replace("_PENDING", "").replace("_", " ")
-        wd_color = self.GREEN if wd == "RUNNING" else (self.ORANGE if "PENDING" in wd else self.MUTED)
+        if wd == "RUNNING" and state != "RUNNING":
+            # Driver stays loaded between strategy runs by design (instant
+            # restarts); show it as idle rather than an alarming green RUNNING.
+            wd_text = "idle"
+            wd_color = self.MUTED
+        else:
+            wd_text = wd.replace("_PENDING", "").replace("_", " ")
+            wd_color = self.GREEN if wd == "RUNNING" else (self.ORANGE if "PENDING" in wd else self.MUTED)
         self.val_windivert.config(text=f"WinDivert \u00b7 {wd_text}", foreground=wd_color)
 
         strategy = status["strategy"] or ""
