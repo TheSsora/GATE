@@ -200,7 +200,8 @@ class ZapretApp:
         # so the window has a permanent taskbar entry and the minimized
         # window can be restored from the taskbar
         self.root.after(300, lambda: (self._register_taskbar_button(force=True),
-                                      self._set_window_icon()))
+                                      self._set_window_icon(),
+                                      self._install_taskbar_toggle()))
         self.root.bind("<Map>", self._on_root_map)
 
         # Refresh strategies and update combo after UI created
@@ -671,7 +672,8 @@ class ZapretApp:
         except tk.TclError:
             pass
         win.resizable(False, False)
-        win.protocol("WM_DELETE_WINDOW", win.withdraw)  # close = hide, keep state
+        win.protocol("WM_DELETE_WINDOW",
+                    lambda: (setattr(self, "_tools_user_open", False), win.withdraw()))
 
         # Custom slim header (replaces the Windows title bar)
         hdr_bar = tk.Frame(win, bg=self.BG)
@@ -683,7 +685,8 @@ class ZapretApp:
         close_lbl = tk.Label(hdr_bar, text="\u2715", bg=self.BG, fg=self.MUTED,
                              font=("Segoe UI", 11), cursor="hand2")
         close_lbl.grid(row=0, column=1, sticky="e", padx=(8, 14))
-        close_lbl.bind("<Button-1>", lambda e: win.withdraw())
+        close_lbl.bind("<Button-1>",
+                       lambda e: (setattr(self, "_tools_user_open", False), win.withdraw()))
         close_lbl.bind("<Enter>", lambda e: close_lbl.config(fg=self.RED))
         close_lbl.bind("<Leave>", lambda e: close_lbl.config(fg=self.MUTED))
 
@@ -763,6 +766,9 @@ class ZapretApp:
 
         win.withdraw()  # hidden until the Tools button is pressed
         self._tools_win = win
+        # User intent for the panel; survives minimize/restore cycles even
+        # when Windows hides transient children on its own.
+        self._tools_user_open = False
         # Follow main window moves/resizes instantly (no polling lag)
         self.root.bind("<Configure>", lambda e: self._place_tools_win(check=True))
 
@@ -795,8 +801,10 @@ class ZapretApp:
             self._place_tools_win()
             win.deiconify()
             win.lift()
+            self._tools_user_open = True
         else:
             win.withdraw()
+            self._tools_user_open = False
 
     # ------------------------------------------------------------------
     # Minimize / restore (borderless window + attached tools panel)
@@ -851,6 +859,13 @@ class ZapretApp:
             GWL_EXSTYLE = -20
             WS_EX_APPWINDOW = 0x00040000
             WS_EX_TOOLWINDOW = 0x00000080
+            # WS_MINIMIZEBOX makes the shell treat the button as a normal
+            # minimize/restore toggle (borderless windows lack it by default)
+            GWL_STYLE = -16
+            WS_MINIMIZEBOX = 0x00020000
+            st = user32.GetWindowLongW(hwnd, GWL_STYLE)
+            if not (st & WS_MINIMIZEBOX):
+                user32.SetWindowLongW(hwnd, GWL_STYLE, st | WS_MINIMIZEBOX)
             ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             new_ex = (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
             if new_ex != ex or force:
@@ -872,10 +887,8 @@ class ZapretApp:
         """Minimize the app to the taskbar (tools panel hides with it).
         Tk forbids iconify() on override-redirect windows, so the minimize
         is done directly through the WinAPI ShowWindow call."""
-        self._tools_was_open = False
         win = getattr(self, "_tools_win", None)
         if win and win.winfo_exists() and win.state() != "withdrawn":
-            self._tools_was_open = True
             win.withdraw()
         try:
             import ctypes
@@ -891,13 +904,120 @@ class ZapretApp:
     def _on_root_map(self, event=None):
         """When the window is restored from the taskbar, bring the tools
         panel back if it was open before minimizing."""
-        if not getattr(self, "_tools_was_open", False):
-            return
-        self._tools_was_open = False
+        self._on_sys_restore()
+
+    def _install_taskbar_toggle(self):
+        """Browser-style taskbar toggle: clicking the taskbar button while
+        the window is visible minimizes it, clicking again restores it.
+        Intercepts WM_SYSCOMMAND (SC_MINIMIZE / SC_RESTORE) sent by the
+        shell, plus a lightweight IsIconic poll as a fallback, and keeps
+        the attached tools panel in sync with the window state."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            hwnd = self._get_main_hwnd()
+            GWLP_WNDPROC = -4
+
+            self._call_prev = user32.CallWindowProcW
+            self._call_prev.restype = wintypes.LPARAM
+            self._call_prev.argtypes = [wintypes.LPARAM, wintypes.HWND, wintypes.UINT,
+                                        wintypes.WPARAM, wintypes.LPARAM]
+            proto = ctypes.WINFUNCTYPE(wintypes.LPARAM, wintypes.HWND, wintypes.UINT,
+                                       wintypes.WPARAM, wintypes.LPARAM)
+            # Keep the callback referenced for the lifetime of the window,
+            # otherwise ctypes garbage-collects it and the app crashes.
+            self._wndproc_cb = proto(self._wndproc_handler)
+            self._wndproc_prev = user32.SetWindowLongPtrW(
+                hwnd, GWLP_WNDPROC, ctypes.cast(self._wndproc_cb, ctypes.c_void_p).value)
+        except Exception:
+            pass
+        # The poll must run even if the subclass install above failed:
+        # it is the safety net that keeps the tools panel in sync.
+        self._last_iconic = None
+        self.root.after(600, self._iconic_poll)
+
+    def _wndproc_handler(self, hwnd, msg, wp, lp):
+        try:
+            if msg == 0x0112:  # WM_SYSCOMMAND
+                cmd = wp & 0xFFF0
+                if cmd == 0xF020:   # SC_MINIMIZE
+                    res = self._call_prev(self._wndproc_prev, hwnd, msg, wp, lp)
+                    self.root.after(0, self._on_sys_minimize)
+                    return res
+                if cmd == 0xF120:   # SC_RESTORE
+                    res = self._call_prev(self._wndproc_prev, hwnd, msg, wp, lp)
+                    self.root.after(0, self._on_sys_restore)
+                    return res
+        except Exception:
+            pass
+        return self._call_prev(self._wndproc_prev, hwnd, msg, wp, lp)
+
+    def _iconic_poll(self):
+        """Fallback sync: if the shell minimized/restored the window without
+        a WM_SYSCOMMAND we can hook, react to the iconic state change."""
+        try:
+            import ctypes
+            hwnd = self._get_main_hwnd()
+            iconic = bool(ctypes.windll.user32.IsIconic(hwnd))
+            prev = self._last_iconic
+            self._last_iconic = iconic
+            if prev is not None and iconic != prev:
+                if iconic:
+                    self._on_sys_minimize()
+                else:
+                    self._on_sys_restore()
+            # Safety net: even without a state transition event, if the
+            # main window is visible and the user had the tools panel open
+            # but Windows hid it, force it back.
+            if (not iconic and getattr(self, "_tools_user_open", False)):
+                win = getattr(self, "_tools_win", None)
+                if win and win.winfo_exists():
+                    thwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+                    if not ctypes.windll.user32.IsWindowVisible(thwnd):
+                        self._on_sys_restore()
+        except Exception:
+            pass
+        try:
+            if self.root.winfo_exists():
+                self.root.after(500, self._iconic_poll)
+        except tk.TclError:
+            pass
+
+    def _on_sys_minimize(self):
+        """Window got minimized (taskbar button or - button): hide the
+        tools panel. Restore is driven by _tools_user_open, so no flag
+        bookkeeping is needed here."""
         win = getattr(self, "_tools_win", None)
-        if win and win.winfo_exists():
-            self.root.after(80, lambda: (self._place_tools_win(),
-                                         win.deiconify(), win.lift()))
+        if win and win.winfo_exists() and win.state() != "withdrawn":
+            win.withdraw()
+
+    def _on_sys_restore(self):
+        """Window restored from the taskbar: bring the tools panel back if
+        the user had it open. Deliberately does NOT gate on Tk state: when
+        the shell minimizes the owner, Windows hides owned/transient windows
+        on its own, so the panel can be natively hidden while Tk still
+        reports 'normal'. Force-show it through the WinAPI instead."""
+        if not getattr(self, "_tools_user_open", False):
+            return
+        win = getattr(self, "_tools_win", None)
+        if not win or not win.winfo_exists():
+            return
+
+        def _reshow():
+            try:
+                import ctypes
+                user32 = ctypes.windll.user32
+                self._place_tools_win()
+                win.deiconify()
+                win.lift()
+                thwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
+                if not user32.IsWindowVisible(thwnd):
+                    user32.ShowWindow(thwnd, 5)  # SW_SHOW
+            except Exception:
+                pass
+
+        self.root.after(80, _reshow)
 
     # ------------------------------------------------------------------
     # Borderless window dragging (custom title bar)
