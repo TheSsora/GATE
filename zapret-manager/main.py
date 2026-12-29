@@ -149,7 +149,12 @@ class ZapretApp:
         self.root = root
         self.root.title("GATE")
         self._win_w, self._win_h_full = 410, 580
-        self.root.geometry(f"{self._win_w}x{self._win_h_full}")
+        # Center on screen (overrideredirect windows get no default placement)
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        x = max(0, (sw - self._win_w) // 2)
+        y = max(0, (sh - self._win_h_full) // 2 - 24)  # bias up a bit (taskbar)
+        self.root.geometry(f"{self._win_w}x{self._win_h_full}+{x}+{y}")
         self.root.minsize(self._win_w, self._win_h_full)
         self.root.resizable(False, False)
 
@@ -477,9 +482,14 @@ class ZapretApp:
         header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         header.columnconfigure(0, weight=1)
 
-        self.title_lbl = tk.Label(header, text="GATE", bg=self.BG, fg=self.FG,
+        title_box = tk.Frame(header, bg=self.BG)
+        title_box.grid(row=0, column=0, sticky="w")
+        self.title_lbl = tk.Label(title_box, text="GATE", bg=self.BG, fg=self.FG,
                                   font=("Segoe UI", 15, "bold"))
-        self.title_lbl.grid(row=0, column=0, sticky="w")
+        self.title_lbl.pack(side="left")
+        self.ver_lbl = tk.Label(title_box, text=f"v{backend.APP_VERSION}",
+                                bg=self.BG, fg=self.MUTED, font=("Segoe UI", 10))
+        self.ver_lbl.pack(side="left", padx=(6, 0), pady=(7, 0))
 
         self.pill = tk.Label(header, text=" \u25cf checking\u2026 ", bg=self.CARD_HI,
                              fg=self.MUTED, font=("Segoe UI", 9), padx=8, pady=3)
@@ -500,7 +510,7 @@ class ZapretApp:
         close_lbl.bind("<Leave>", lambda e: close_lbl.config(fg=self.MUTED))
 
         # Drag the borderless window by its header
-        for w in (header, self.title_lbl, self.pill):
+        for w in (header, title_box, self.title_lbl, self.ver_lbl, self.pill):
             w.bind("<Button-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
 
@@ -1288,9 +1298,23 @@ class ZapretApp:
         self._start_direct()
 
     def _on_ipset_toggle(self):
-        status_before = backend.get_ipset_status(self.zapret_dir)
-        status_after = backend.toggle_ipset(self.zapret_dir)
-        self._log(f"IPSet: {status_before} → {status_after}")
+        # any → loaded may download the list, so run off the UI thread
+        self.btn_ipset.config(state="disabled")
+        self.root.update_idletasks()
+
+        def work():
+            before = backend.get_ipset_status(self.zapret_dir)
+            after = backend.toggle_ipset(self.zapret_dir)
+            self.root.after(0, lambda: self._ipset_toggle_done(before, after))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ipset_toggle_done(self, before: str, after: str):
+        self._log(f"IPSet: {before} → {after}")
+        if before == after == "any":
+            self._log_err("IPSet list could not be restored: no backup and "
+                          "the download failed. Try 'Update IPSet Lists'.")
+        self.btn_ipset.config(state="normal")
         self._update_status_ui()
 
     def _on_update_ipset(self):
@@ -1497,10 +1521,30 @@ def _warn_no_admin():
 # Entry point
 # ---------------------------------------------------------------------------
 
+def _heartbeat(message: str) -> None:
+    """Append a timestamped line to startup.log (kept to last 30 lines).
+
+    Helps diagnose cases where the app was launched (e.g. by Task Scheduler
+    at logon) but died before the UI or error.log could be written.
+    """
+    try:
+        log = backend._app_data_dir() / "startup.log"
+        lines = []
+        if log.exists():
+            lines = log.read_text(encoding="utf-8").splitlines()[-29:]
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        lines.append(f"{stamp}  {message}")
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def main():
     if os.name != "nt":
         print("GATE runs only on Windows.")
         return 1
+
+    _heartbeat(f"start (argv={sys.argv[1:]!r}, admin={_is_admin()})")
 
     # Service installation, registry writes and process control need admin rights.
     if not _is_admin():

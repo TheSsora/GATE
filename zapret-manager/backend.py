@@ -562,16 +562,24 @@ def set_check_updates(zapret_dir: Path, enabled: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Autostart (app-as-service): the app itself runs at login and auto-starts
-# the last active strategy. Stored in HKCU\...\Run — no admin required.
+# Autostart (app-as-service): the app itself runs at logon and auto-starts
+# the last active strategy.
+#
+# GATE.exe requires administrator rights (UAC manifest). An elevated exe
+# started from HKCU\...\Run is NOT reliable at logon — Windows may drop the
+# consent prompt and the process never launches. So autostart is implemented
+# as a Task Scheduler logon task with "run with highest privileges": it
+# starts elevated at logon without any UAC prompt. Legacy Run-key entries
+# (v1.0.0) are migrated away on first check.
 # ---------------------------------------------------------------------------
 
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _RUN_VALUE_NAME = "ZapretManager"
+_TASK_NAME = "GATE"
 
 
 def _autostart_command() -> str:
-    """Command line Windows will execute at login."""
+    """Command line the scheduled task will execute at logon."""
     if getattr(sys, "frozen", False):
         # Packaged exe (PyInstaller etc.) — just run itself
         return f'"{sys.executable}"'
@@ -584,7 +592,25 @@ def _autostart_command() -> str:
     return f'"{exe}" "{script}"'
 
 
-def get_autostart() -> bool:
+def _task_exists() -> bool:
+    try:
+        r = subprocess.run(["schtasks", "/Query", "/TN", _TASK_NAME],
+                           capture_output=True)
+        return r.returncode == 0
+    except OSError:
+        return False
+
+
+def _remove_legacy_run_key() -> None:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0,
+                            winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, _RUN_VALUE_NAME)
+    except OSError:
+        pass
+
+
+def _legacy_run_key_enabled() -> bool:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as key:
             value, _ = winreg.QueryValueEx(key, _RUN_VALUE_NAME)
@@ -593,17 +619,35 @@ def get_autostart() -> bool:
         return False
 
 
+def get_autostart() -> bool:
+    if _task_exists():
+        return True
+    # Legacy install (v1.0.0): Run key entry — migrate it to the task.
+    if _legacy_run_key_enabled():
+        try:
+            set_autostart(True)
+            return True
+        except OSError:
+            return False
+    return False
+
+
 def set_autostart(enabled: bool) -> None:
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0,
-                        winreg.KEY_SET_VALUE) as key:
-        if enabled:
-            winreg.SetValueEx(key, _RUN_VALUE_NAME, 0, winreg.REG_SZ,
-                              _autostart_command())
-        else:
-            try:
-                winreg.DeleteValue(key, _RUN_VALUE_NAME)
-            except FileNotFoundError:
-                pass
+    # The Run key is obsolete in all cases — always clean it up.
+    _remove_legacy_run_key()
+    if enabled:
+        # Wrap the command in quotes for the task and escape inner quotes
+        # (\") so schtasks receives the full "exe" [args] as one token.
+        escaped = _autostart_command().replace('"', '\\"')
+        cmd = (f'schtasks /Create /F /TN "{_TASK_NAME}" '
+               f'/TR "{escaped}" /SC ONLOGON /RL HIGHEST')
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+        if r.returncode != 0:
+            detail = (r.stdout or r.stderr or "").strip()
+            raise OSError(detail or f"schtasks exited with {r.returncode}")
+    else:
+        subprocess.run(["schtasks", "/Delete", "/F", "/TN", _TASK_NAME],
+                       capture_output=True)
 
 
 # ---------------------------------------------------------------------------
@@ -639,15 +683,18 @@ def toggle_ipset(zapret_dir: Path) -> str:
         list_file.rename(backup)
         list_file.write_text("203.0.113.113/32\n", encoding="utf-8")
     elif status == "none":
-        # → any: empty file
+        # → any: empty file (backup is kept for the next 'loaded')
         list_file.write_text("", encoding="utf-8")
     else:
-        # any → loaded: restore backup
+        # any → loaded: restore backup, or fetch a fresh list so the
+        # toggle never gets stuck on 'any' when no backup exists.
         if backup.exists():
             list_file.unlink(missing_ok=True)
             backup.rename(list_file)
         else:
-            return "any"  # no backup, stay as-is
+            result = update_ipset(zapret_dir)
+            if not result["ok"]:
+                return "any"  # download failed, stay as-is
 
     return get_ipset_status(zapret_dir)
 
@@ -1351,7 +1398,7 @@ def check_updates() -> dict:
 
 APP_REPO = "TheSsora/GATE"
 # Bump together with every release. Used as the "local" version.
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.2"
 
 
 def is_frozen() -> bool:
