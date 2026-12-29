@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import backend
+from power_button import PowerButton
 
 
 # ---------------------------------------------------------------------------
@@ -520,16 +521,13 @@ class ZapretApp:
         vpn_card.columnconfigure(0, weight=1)
 
         self._power_state = "NOT_INSTALLED"
-        self._pulse_phase = 0.0
         self._power_busy = False
         self._direct_mode = False
 
-        self.power_canvas = tk.Canvas(vpn_card, width=118, height=118,
-                                      bg=self.CARD, highlightthickness=0, bd=0)
-        self.power_canvas.grid(row=0, column=0, pady=(8, 0))
-        self.power_canvas.bind("<Button-1>", lambda e: self._on_power())
-        self.power_canvas.bind("<Enter>", lambda e: self.power_canvas.configure(cursor="hand2"))
-        self.power_canvas.bind("<Leave>", lambda e: self.power_canvas.configure(cursor=""))
+        self.power_btn = PowerButton(vpn_card, size=118, bg=self.CARD,
+                                     color_on=self.GREEN, color_busy=self.ORANGE,
+                                     disc=self.CARD_HI, on_click=self._on_power)
+        self.power_btn.grid(row=0, column=0, pady=(8, 0))
 
         self.power_status_label = tk.Label(vpn_card, text="checking\u2026", bg=self.CARD,
                                            fg=self.MUTED, font=("Segoe UI", 13, "bold"))
@@ -544,7 +542,6 @@ class ZapretApp:
         self.val_windivert.grid(row=3, column=0, pady=(2, 8))
 
         self._draw_power()
-        self._pulse_tick()
 
         # ---------- Strategy selector card ----------
         strat_card = tk.Frame(main, bg=self.CARD)
@@ -979,41 +976,8 @@ class ZapretApp:
         b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
         return "#%02x%02x%02x" % tuple(int(x + (y - x) * t) for x, y in zip(a, b))
 
-    def _draw_power(self, halo_r=None, halo_color=None):
-        c = self.power_canvas
-        try:
-            c.delete("all")
-        except tk.TclError:
-            return
-        cx = cy = 59
-        r = 37
-        color = self._state_color()
-        if halo_r and halo_color:
-            c.create_oval(cx - halo_r, cy - halo_r, cx + halo_r, cy + halo_r,
-                          outline=halo_color, width=2)
-        # disc + ring
-        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=self.CARD_HI, outline="")
-        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=color, width=4)
-        # power icon: arc with gap at top + vertical line
-        c.create_arc(cx - 13, cy - 12, cx + 13, cy + 15, start=-60, extent=300,
-                     style="arc", outline=color, width=4)
-        c.create_line(cx, cy - 22, cx, cy - 2, fill=color, width=4)
-
-    def _pulse_tick(self):
-        """Subtle pulsing halo while the service is running."""
-        try:
-            if not self.power_canvas.winfo_exists():
-                return
-        except tk.TclError:
-            return
-        import math
-        if self._power_state == "RUNNING" and not self._power_busy:
-            self._pulse_phase += 0.08
-            s = 0.5 + 0.5 * math.sin(self._pulse_phase)
-            halo_r = 41 + int(5 * s)
-            halo_color = self._blend(self.BG, self.GREEN, 0.10 + 0.30 * s)
-            self._draw_power(halo_r=halo_r, halo_color=halo_color)
-        self.root.after(50, self._pulse_tick)
+    def _draw_power(self):
+        self.power_btn.set_state(self._power_state, busy=self._power_busy)
 
     def _on_power(self):
         if self._power_busy:
@@ -1025,6 +989,7 @@ class ZapretApp:
             self._start_direct()
             return
         self._power_busy = True
+        self._draw_power()
         target_stop = state == "RUNNING"
         self.power_status_label.config(
             text="Stopping\u2026" if target_stop else "Starting\u2026", fg=self.ORANGE)
@@ -1052,6 +1017,7 @@ class ZapretApp:
                 messagebox.showwarning("GATE", "Select a strategy first.")
             return
         self._power_busy = True
+        self._draw_power()
         self.power_status_label.config(text="Starting\u2026", fg=self.ORANGE)
 
         def work():

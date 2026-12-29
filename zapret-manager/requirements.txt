@@ -1,4 +1,3 @@
 # GATE requirements
 # Python 3.8+ with tkinter (bundled with standard Python)
-
-# No external dependencies required
+Pillow>=10.0   # power button rendering (anti-aliased graphics)
