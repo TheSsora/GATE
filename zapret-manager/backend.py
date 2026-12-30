@@ -1438,10 +1438,10 @@ def check_updates() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# App self-update (the app itself, from TheSsora/GATE releases)
+# App self-update (the app itself, from TheSsora/ZapretUI releases)
 # ---------------------------------------------------------------------------
 
-APP_REPO = "TheSsora/GATE"
+APP_REPO = "TheSsora/ZapretUI"
 # Bump together with every release. Used as the "local" version.
 APP_VERSION = "1.1.0"
 

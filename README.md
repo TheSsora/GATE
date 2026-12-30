@@ -6,7 +6,7 @@
 
 ## Установка и запуск
 
-1. Скачайте **`ZapretUI.exe`** (сборка PyInstaller, один файл, ~12 МБ) из [релизов](https://github.com/TheSsora/GATE/releases/latest) и запустите его
+1. Скачайте **`ZapretUI.exe`** (сборка PyInstaller, один файл, ~12 МБ) из [релизов](https://github.com/TheSsora/ZapretUI/releases/latest) и запустите его
 2. При первом запуске подтвердите запрос прав администратора (UAC) — по дизайн-требованию, без них управление процессами обхода работает некорректно
 3. Мастер установки скачает ядро `gate-core.zip` из последнего релиза [форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и распакует его в `%LOCALAPPDATA%\ZapretUI\core` (нужен интернет при первом запуске)
 
@@ -65,7 +65,7 @@ python -m PyInstaller --noconfirm ZapretUI.spec
 
 ## Обновление приложения
 
-Zapret UI умеет обновлять сам себя: кнопка **Update App** (окно Tools → Updates) сравнивает версию в `backend.py` (`APP_VERSION`) с последним релизом [TheSsora/GATE](https://github.com/TheSsora/GATE/releases), скачивает новый `ZapretUI.exe`, подменяет текущий файл и предлагает перезапуск. Старый exe сохраняется как `*.exe.old` и удаляется при следующем запуске.
+Zapret UI умеет обновлять сам себя: кнопка **Update App** (окно Tools → Updates) сравнивает версию в `backend.py` (`APP_VERSION`) с последним релизом [TheSsora/ZapretUI](https://github.com/TheSsora/ZapretUI/releases), скачивает новый `ZapretUI.exe`, подменяет текущий файл и предлагает перезапуск. Старый exe сохраняется как `*.exe.old` и удаляется при следующем запуске.
 
 > ⚠️ При каждом новом релизе нужно: 1) увеличить `APP_VERSION` в `backend.py`, 2) пересобрать `ZapretUI.exe` (`python -m PyInstaller --noconfirm ZapretUI.spec`), 3) опубликовать релиз с тегом `vX.Y.Z` и ассетом `ZapretUI.exe`.
 
