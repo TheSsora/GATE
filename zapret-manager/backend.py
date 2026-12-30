@@ -1,5 +1,5 @@
 """
-GATE – backend logic.
+Zapret UI – backend logic.
 Replicates all interactive actions from service.bat without launching it.
 """
 
@@ -24,9 +24,19 @@ if os.name == "nt":
 # ---------------------------------------------------------------------------
 
 def _app_data_dir() -> Path:
-    """Per-user data directory for GATE (%LOCALAPPDATA%\\GATE)."""
+    """Per-user data directory (%LOCALAPPDATA%\\ZapretUI).
+
+    v1.0.x used %LOCALAPPDATA%\\GATE — the old folder is migrated (renamed)
+    once so an installed core and settings carry over.
+    """
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    d = Path(base) / "GATE"
+    d = Path(base) / "ZapretUI"
+    legacy = Path(base) / "GATE"
+    if not d.exists() and legacy.exists():
+        try:
+            legacy.rename(d)
+        except OSError:
+            d.mkdir(parents=True, exist_ok=True)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -38,7 +48,7 @@ def get_zapret_dir() -> Path:
     Development mode: a sibling `zapret-discord-youtube` folder next to the
     repo takes priority, so a local checkout keeps working untouched.
     Installed mode: the core downloaded on first run into
-    %LOCALAPPDATA%\\GATE\\core.
+    %LOCALAPPDATA%\\ZapretUI\\core.
     """
     here = Path(__file__).resolve().parent      # zapret-manager/
     dev = here.parent / "zapret-discord-youtube"
@@ -70,7 +80,7 @@ def _fetch_core_version() -> str:
         import urllib.request
         req = urllib.request.Request(
             f"https://api.github.com/repos/{CORE_REPO}/releases/latest",
-            headers={"User-Agent": "GATE",
+            headers={"User-Agent": "ZapretUI",
                      "Accept": "application/vnd.github+json"},
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -90,7 +100,7 @@ def get_core_version() -> str:
 def download_core(progress_cb=None) -> dict:
     """
     Download the latest core release zip and unpack it into
-    %LOCALAPPDATA%\\GATE\\core. Synchronous — call from the UI thread and use
+    %LOCALAPPDATA%\\ZapretUI\\core. Synchronous — call from the UI thread and use
     progress_cb(percent, status) to stay responsive.
     Returns {'ok': bool, 'output': str}.
     """
@@ -110,7 +120,7 @@ def download_core(progress_cb=None) -> dict:
             progress_cb(0, "Connecting to GitHub\u2026")
         req = urllib.request.Request(
             CORE_DOWNLOAD_URL,
-            headers={"User-Agent": "GATE"},
+            headers={"User-Agent": "ZapretUI"},
         )
         with urllib.request.urlopen(req, timeout=60) as resp, \
                 open(zip_path, "wb") as fh:
@@ -133,7 +143,7 @@ def download_core(progress_cb=None) -> dict:
         # the zip in the release. Skipped when no checksum file exists.
         try:
             req = urllib.request.Request(
-                CORE_DOWNLOAD_URL + ".sha256", headers={"User-Agent": "GATE"})
+                CORE_DOWNLOAD_URL + ".sha256", headers={"User-Agent": "ZapretUI"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 expected = resp.read().decode("ascii", "replace").split()[0].lower()
             h = hashlib.sha256()
@@ -437,7 +447,7 @@ def _settings_dir() -> Path:
 
 def _migrated_setting(zapret_dir: Path, file_name: str) -> Path:
     """
-    Settings path in %LOCALAPPDATA%\\GATE\\settings, migrating the legacy
+    Settings path in %LOCALAPPDATA%\\ZapretUI\\settings, migrating the legacy
     location inside the core dir (utils/) on first use.
     """
     new = _settings_dir() / file_name
@@ -565,7 +575,7 @@ def set_check_updates(zapret_dir: Path, enabled: bool) -> None:
 # Autostart (app-as-service): the app itself runs at logon and auto-starts
 # the last active strategy.
 #
-# GATE.exe requires administrator rights (UAC manifest). An elevated exe
+# The app requires administrator rights (UAC manifest). An elevated exe
 # started from HKCU\...\Run is NOT reliable at logon — Windows may drop the
 # consent prompt and the process never launches. So autostart is implemented
 # as a Task Scheduler logon task with "run with highest privileges": it
@@ -574,8 +584,11 @@ def set_check_updates(zapret_dir: Path, enabled: bool) -> None:
 # ---------------------------------------------------------------------------
 
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+# Legacy v1.0.0 Run-key value name — kept only to detect and remove it.
 _RUN_VALUE_NAME = "ZapretManager"
-_TASK_NAME = "GATE"
+_TASK_NAME = "ZapretUI"
+# Legacy task name used by v1.0.x — migrated to _TASK_NAME on first check.
+_LEGACY_TASK_NAME = "GATE"
 
 
 def _autostart_command() -> str:
@@ -608,6 +621,21 @@ def _task_exists() -> bool:
         return False
 
 
+def _legacy_task_exists() -> bool:
+    try:
+        r = subprocess.run(["schtasks", "/Query", "/TN", _LEGACY_TASK_NAME],
+                           capture_output=True,
+                           creationflags=_NOCW)
+        return r.returncode == 0
+    except OSError:
+        return False
+
+
+def _delete_legacy_task() -> None:
+    subprocess.run(["schtasks", "/Delete", "/F", "/TN", _LEGACY_TASK_NAME],
+                   capture_output=True, creationflags=_NOCW)
+
+
 def _remove_legacy_run_key() -> None:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0,
@@ -629,6 +657,15 @@ def _legacy_run_key_enabled() -> bool:
 def get_autostart() -> bool:
     if _task_exists():
         return True
+    # Legacy (v1.0.x): task registered under the old "GATE" name —
+    # recreate it under the new name and remove the old one.
+    if _legacy_task_exists():
+        _delete_legacy_task()
+        try:
+            set_autostart(True)
+            return True
+        except OSError:
+            return False
     # Legacy install (v1.0.0): Run key entry — migrate it to the task.
     if _legacy_run_key_enabled():
         try:
@@ -1383,7 +1420,7 @@ def update_hosts(zapret_dir: Path, progress_cb=None) -> dict:
 def check_updates() -> dict:
     """
     Compare the installed core version with the latest release of the fork
-    GATE actually downloads from (CORE_REPO).
+    CORE_REPO is the repo Zapret UI (CORE_REPO).
     """
     local = get_core_version()
     remote = _fetch_core_version()
@@ -1401,12 +1438,12 @@ def check_updates() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# App self-update (GATE.exe itself, from TheSsora/GATE releases)
+# App self-update (the app itself, from TheSsora/GATE releases)
 # ---------------------------------------------------------------------------
 
 APP_REPO = "TheSsora/GATE"
 # Bump together with every release. Used as the "local" version.
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.1.0"
 
 
 def is_frozen() -> bool:
@@ -1426,13 +1463,13 @@ def _version_tuple(v: str) -> tuple:
 
 
 def check_app_update() -> dict:
-    """Compare APP_VERSION with the latest GATE release on GitHub."""
+    """Compare APP_VERSION with the latest release on GitHub."""
     import json
     import urllib.request
     try:
         req = urllib.request.Request(
             f"https://api.github.com/repos/{APP_REPO}/releases/latest",
-            headers={"User-Agent": "GATE",
+            headers={"User-Agent": "ZapretUI",
                      "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.load(resp)
@@ -1445,7 +1482,8 @@ def check_app_update() -> dict:
 
     download_url = ""
     for asset in data.get("assets") or []:
-        if asset.get("name", "").lower() == "gate.exe":
+        name = asset.get("name", "").lower()
+        if name in ("zapretui.exe", "gate.exe"):  # gate.exe: legacy v1.0.x releases
             download_url = asset.get("browser_download_url", "")
             break
 
@@ -1463,7 +1501,7 @@ def check_app_update() -> dict:
 
 def download_app_update(download_url: str, progress_cb=None) -> dict:
     """
-    Download the new GATE.exe next to the running one (as GATE.exe.new).
+    Download the new exe next to the running one (as <name>.exe.new).
     Returns {'ok': bool, 'path': str, 'output': str}. Synchronous.
     """
     import urllib.request
@@ -1471,15 +1509,15 @@ def download_app_update(download_url: str, progress_cb=None) -> dict:
     if not is_frozen():
         return {"ok": False, "path": "",
                 "output": "Self-update is only available in the packaged "
-                          "GATE.exe (not in dev mode)."}
+                          "exe (not in dev mode)."}
     if not download_url:
         return {"ok": False, "path": "",
-                "output": "The latest release has no GATE.exe asset."}
+                "output": "The latest release has no app asset (ZapretUI.exe)."}
 
     target = Path(str(Path(sys.executable)) + ".new")
     try:
         req = urllib.request.Request(download_url,
-                                     headers={"User-Agent": "GATE"})
+                                     headers={"User-Agent": "ZapretUI"})
         with urllib.request.urlopen(req, timeout=60) as resp, \
                 open(target, "wb") as fh:
             total = int(resp.headers.get("Content-Length") or 0)
@@ -1515,7 +1553,7 @@ def apply_app_update(new_exe: str) -> dict:
     """
     Swap the running exe with the downloaded one.
     Windows allows renaming a running executable, so:
-      GATE.exe -> GATE.exe.old,  GATE.exe.new -> GATE.exe.
+      Current exe -> exe.old,  new exe -> exe (same name).
     The .old file is removed on the next start (see cleanup_old_update).
     """
     current = Path(sys.executable)
@@ -1543,9 +1581,9 @@ def restart_app() -> None:
     """Launch the (updated) executable and quit the current instance.
 
     PYINSTALLER_RESET_ENVIRONMENT=1 forces the new instance to start as a
-    fresh top-level onefile process. Without it, the new GATE.exe inherits
+    fresh top-level onefile process. Without it, the new exe inherits
     this process' internal _PYI_* runtime environment (stale temp dir with
-    the old launcher's PID baked into its name). Since GATE runs elevated,
+    the old launcher's PID baked into its name). Since the app runs elevated,
     PyInstaller then enforces its onefile parent-process security check
     and fails with "Security validation failure: invalid originating
     onefile parent process (PID not found!)" because the old launcher is
@@ -1558,7 +1596,7 @@ def restart_app() -> None:
 
 
 def cleanup_old_update() -> None:
-    """Remove a leftover GATE.exe.old from a previous self-update (on start)."""
+    """Remove a leftover .old exe from a previous self-update (on start)."""
     if not is_frozen():
         return
     old = Path(str(Path(sys.executable)) + ".old")

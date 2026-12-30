@@ -1,5 +1,5 @@
 """
-GATE – main GUI application.
+Zapret UI – main GUI application.
 A small, VPN-like interface to control zapret-discord-youtube without using service.bat.
 """
 
@@ -148,7 +148,7 @@ class ToggleSwitch(tk.Canvas):
 class ZapretApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("GATE")
+        self.root.title("Zapret UI")
         self._win_w, self._win_h_full = 410, 580
         # Center on screen (overrideredirect windows get no default placement)
         sw = self.root.winfo_screenwidth()
@@ -174,7 +174,7 @@ class ZapretApp:
 
         self.zapret_dir = backend.get_zapret_dir()
 
-        # Remove a leftover GATE.exe.old from a previous self-update.
+        # Remove a leftover .old exe from a previous self-update.
         backend.cleanup_old_update()
 
         # State (init first)
@@ -232,7 +232,7 @@ class ZapretApp:
         Run on the UI thread (the dialog pumps events itself).
         On failure an error messagebox with the task output is shown."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("GATE Setup")
+        dlg.title("Zapret UI Setup")
         dlg.configure(bg=self.BG)
         dlg.resizable(False, False)
         try:
@@ -300,7 +300,7 @@ class ZapretApp:
         dlg.destroy()
 
         if not result["ok"]:
-            messagebox.showerror("GATE \u2014 Error", result["output"])
+            messagebox.showerror("Zapret UI \u2014 Error", result["output"])
             return False
         return True
 
@@ -328,12 +328,12 @@ class ZapretApp:
         return self._progress_dialog(title, subtitle, task)
 
     # ------------------------------------------------------------------
-    # App self-update (GATE.exe itself)
+    # App self-update (the app itself)
     # ------------------------------------------------------------------
     def _on_update_app(self):
         self.btn_update_app.config(state="disabled", text="Checking...")
         self.root.update_idletasks()
-        self._log("Checking for GATE updates...")
+        self._log("Checking for updates...")
         try:
             res = backend.check_app_update()
         finally:
@@ -347,13 +347,13 @@ class ZapretApp:
             return
         if not res["frozen"]:
             self._log("Self-update is only available in the packaged "
-                      "GATE.exe (not in dev mode).")
+                      "exe (not in dev mode).")
             return
         if not messagebox.askyesno(
-                "GATE",
+                "Zapret UI",
                 f"Version {res['remote']} is available "
                 f"(you have {res['local']}).\n\n"
-                "Download and install it now? GATE will restart to "
+                "Download and install it now? The app will restart to "
                 "finish the update.\n\nContinue?"):
             return
         # Dialogs must be created on the UI thread.
@@ -373,13 +373,13 @@ class ZapretApp:
                 return {"ok": False, "output": ap["output"]}
             return {"ok": True, "output": ""}
 
-        if not self._progress_dialog("Update GATE",
+        if not self._progress_dialog("Update App",
                                      f"Updating to version "
                                      f"{res['remote']}\u2026", task):
             return
-        self._log_ok(f"GATE updated to v{res['remote']}.")
-        if messagebox.askyesno("GATE",
-                               "Update installed.\n\nRestart GATE now?"):
+        self._log_ok(f"App updated to v{res['remote']}.")
+        if messagebox.askyesno("Zapret UI",
+                               "Update installed.\n\nRestart now?"):
             backend.restart_app()
 
     def _core_installed_ok(self) -> bool:
@@ -393,7 +393,7 @@ class ZapretApp:
 
     def _on_reinstall_core(self):
         if not messagebox.askyesno(
-                "GATE",
+                "Zapret UI",
                 "Re-download and replace the zapret core?\n\n"
                 "The active strategy will be stopped automatically, then the\n"
                 "current core will be backed up and replaced atomically.\n\n"
@@ -486,7 +486,7 @@ class ZapretApp:
 
         title_box = tk.Frame(header, bg=self.BG)
         title_box.grid(row=0, column=0, sticky="w")
-        self.title_lbl = tk.Label(title_box, text="GATE", bg=self.BG, fg=self.FG,
+        self.title_lbl = tk.Label(title_box, text="Zapret UI", bg=self.BG, fg=self.FG,
                                   font=("Segoe UI", 15, "bold"))
         self.title_lbl.pack(side="left")
         self.ver_lbl = tk.Label(title_box, text=f"v{backend.APP_VERSION}",
@@ -1130,11 +1130,11 @@ class ZapretApp:
         if not bat:
             if not getattr(self, "core_ok", True):
                 messagebox.showwarning(
-                    "GATE",
+                    "Zapret UI",
                     "The zapret core is not installed.\n\n"
                     "Open Tools \u2192 Reinstall Core to download it.")
             else:
-                messagebox.showwarning("GATE", "Select a strategy first.")
+                messagebox.showwarning("Zapret UI", "Select a strategy first.")
             return
         self._power_busy = True
         self._draw_power()
@@ -1452,7 +1452,7 @@ class ZapretApp:
             else:
                 self._log("Update available!")
                 if messagebox.askyesno(
-                        "GATE",
+                        "Zapret UI",
                         f"Version {result['remote']} is available.\n\n"
                         "The active strategy will be stopped automatically,\n"
                         "then the new core will be downloaded and installed.\n\n"
@@ -1499,7 +1499,7 @@ class ZapretApp:
         fakes = fakes_info["fakes"]
 
         if not fakes:
-            messagebox.showinfo("GATE", "No .bin files found in bin/ folder.")
+            messagebox.showinfo("Zapret UI", "No .bin files found in bin/ folder.")
             return
 
         # Create dialog
@@ -1542,7 +1542,7 @@ class ZapretApp:
                 choices[target] = name
 
         if not choices:
-            messagebox.showwarning("GATE", "Select at least one replacement.")
+            messagebox.showwarning("Zapret UI", "Select at least one replacement.")
             return
 
         for target, name in choices.items():
@@ -1596,7 +1596,7 @@ def _warn_no_admin():
     root = tk.Tk()
     root.withdraw()
     messagebox.showwarning(
-        "GATE",
+        "Zapret UI",
         "Administrator privileges are required.\n"
         "Please run the application again and accept the UAC prompt.",
     )
@@ -1627,7 +1627,7 @@ def _heartbeat(message: str) -> None:
 
 def main():
     if os.name != "nt":
-        print("GATE runs only on Windows.")
+        print("Zapret UI runs only on Windows.")
         return 1
 
     _heartbeat(f"start (argv={sys.argv[1:]!r}, admin={_is_admin()})")
@@ -1655,8 +1655,8 @@ def main():
         except OSError:
             pass
         tk.messagebox.showerror(
-            "GATE \u2014 Startup error",
-            "GATE failed to start. Details saved to:\n"
+            "Zapret UI \u2014 Startup error",
+            "Zapret UI failed to start. Details saved to:\n"
             f"{log}")
         return 1
     return 0

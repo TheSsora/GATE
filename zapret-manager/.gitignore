@@ -6,5 +6,6 @@ venv/
 dist/
 build/
 *.spec
+!ZapretUI.spec
 winws2_direct.log
 last_direct.txt

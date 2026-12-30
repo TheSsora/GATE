@@ -1,23 +1,23 @@
-# GATE
+# Zapret UI
 
-**GATE** — это лёгкий GUI-менеджер (Python/Tkinter) в стиле VPN-приложений для управления обходом DPI/блокировок [zapret](https://github.com/bol-van/zapret) (Discord, YouTube и др.). Одна кнопка питания — и выбранная стратегия запущена; при следующем входе Windows она поднимется автоматически.
+**Zapret UI** — это лёгкий GUI-менеджер (Python/Tkinter) в стиле VPN-приложений для управления обходом DPI/блокировок [zapret](https://github.com/bol-van/zapret) (Discord, YouTube и др.). Одна кнопка питания — и выбранная стратегия запущена; при следующем входе Windows она поднимется автоматически.
 
-> GATE — оболочка: всю работу выполняет ядро [zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) — форк оригинала от [Flowseal](https://github.com/Flowseal/zapret-discord-youtube): бинарник `winws2.exe`, bat-стратегии, IP-списки, lua-скрипты. Ядро **не хранится в этом репозитории** — оно автоматически скачивается при первом запуске из [релизов форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и устанавливается в `%LOCALAPPDATA%\GATE\core`.
+> Zapret UI — оболочка: всю работу выполняет ядро [zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) — форк оригинала от [Flowseal](https://github.com/Flowseal/zapret-discord-youtube): бинарник `winws2.exe`, bat-стратегии, IP-списки, lua-скрипты. Ядро **не хранится в этом репозитории** — оно автоматически скачивается при первом запуске из [релизов форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и устанавливается в `%LOCALAPPDATA%\ZapretUI\core`.
 
 ## Установка и запуск
 
-1. Скачайте **`GATE.exe`** (сборка PyInstaller, один файл, ~12 МБ) из [релизов](https://github.com/TheSsora/GATE/releases/latest) и запустите его
+1. Скачайте **`ZapretUI.exe`** (сборка PyInstaller, один файл, ~12 МБ) из [релизов](https://github.com/TheSsora/GATE/releases/latest) и запустите его
 2. При первом запуске подтвердите запрос прав администратора (UAC) — по дизайн-требованию, без них управление процессами обхода работает некорректно
-3. Мастер установки скачает ядро `gate-core.zip` из последнего релиза [форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и распакует его в `%LOCALAPPDATA%\GATE\core` (нужен интернет при первом запуске)
+3. Мастер установки скачает ядро `gate-core.zip` из последнего релиза [форка](https://github.com/TheSsora/zapret-discord-youtube/releases) и распакует его в `%LOCALAPPDATA%\ZapretUI\core` (нужен интернет при первом запуске)
 
 **Требования:** Windows 10/11, права администратора, интернет при первом запуске. Python устанавливать не нужно — всё в одном exe.
 
-## Что умеет GATE
+## Что умеет Zapret UI
 
 ### Стратегия и запуск
 - ⏻ **Кнопка питания** — запуск / остановка выбранной стратегии напрямую (процесс `winws2.exe`, без службы Windows); пульсирующая индикация состояния running/pending/stopped
 - 📋 **Выбор стратегии** из всех `.bat` файлов (`general.bat`, ALT- и FAKE TLS-варианты) — выбор сразу переключает активную стратегию, текущая подсвечена в списке
-- 🚀 **«Service» = само приложение**: переключатель *Run at Startup* добавляет GATE в автозагрузку — при старте Windows автоматически поднимается последняя активная стратегия
+- 🚀 **«Service» = само приложение**: переключатель *Run at Startup* добавляет приложение в автозагрузку — при старте Windows автоматически поднимается последняя активная стратегия
 
 ### Настройки
 - 🎮 **Game Filter** — вкл/выкл с выбором режима и портов
@@ -33,7 +33,7 @@
 
 ### Окно и панель задач
 - ⬇ **Кнопка сворачивания** в шапке — приложение скрывается и возвращается через кнопку на панели задач (значок-молния), кнопка на панели задач видна всегда
-- Приложение запросит UAC при каждом запуске; ядро и логи хранятся в `%LOCALAPPDATA%\GATE\`
+- Приложение запросит UAC при каждом запуске; ядро и логи хранятся в `%LOCALAPPDATA%\ZapretUI\`
 
 ## Интерфейс
 
@@ -46,6 +46,7 @@ GATE/
 └── zapret-manager/          # исходники GUI-менеджера
     ├── main.py              # GUI (Tkinter) + логика elevation
     ├── backend.py           # работа с ядром, стратегиями, автозагрузкой
+    ├── ZapretUI.spec        # сборочный конфиг PyInstaller
     ├── gate.ico             # иконка приложения (молния)
     └── README.md            # документация менеджера
 ```
@@ -57,25 +58,24 @@ GATE/
 ```bash
 pip install pyinstaller
 cd zapret-manager
-python -m PyInstaller --noconfirm --onefile --noconsole --name GATE \
-  --icon gate.ico --add-data "gate.ico;." --uac-admin main.py
+python -m PyInstaller --noconfirm ZapretUI.spec
 ```
 
-Готовый файл появится в `zapret-manager/dist/GATE.exe`. Для запуска из исходников (dev-режим) достаточно `python main.py` — если рядом лежит папка `zapret-discord-youtube`, приоритет у неё.
+Готовый файл появится в `zapret-manager/dist/ZapretUI.exe`. Для запуска из исходников (dev-режим) достаточно `python main.py` — если рядом лежит папка `zapret-discord-youtube`, приоритет у неё.
 
 ## Обновление приложения
 
-GATE умеет обновлять сам себя: кнопка **Update App** (окно Tools → Updates) сравнивает версию в `backend.py` (`APP_VERSION`) с последним релизом [TheSsora/GATE](https://github.com/TheSsora/GATE/releases), скачивает новый `GATE.exe`, подменяет текущий файл и предлагает перезапуск. Старый exe сохраняется как `GATE.exe.old` и удаляется при следующем запуске.
+Zapret UI умеет обновлять сам себя: кнопка **Update App** (окно Tools → Updates) сравнивает версию в `backend.py` (`APP_VERSION`) с последним релизом [TheSsora/GATE](https://github.com/TheSsora/GATE/releases), скачивает новый `ZapretUI.exe`, подменяет текущий файл и предлагает перезапуск. Старый exe сохраняется как `*.exe.old` и удаляется при следующем запуске.
 
-> ⚠️ При каждом новом релизе нужно: 1) увеличить `APP_VERSION` в `backend.py`, 2) пересобрать `GATE.exe`, 3) опубликовать релиз с тегом `vX.Y.Z` и ассетом `GATE.exe`.
+> ⚠️ При каждом новом релизе нужно: 1) увеличить `APP_VERSION` в `backend.py`, 2) пересобрать `ZapretUI.exe` (`python -m PyInstaller --noconfirm ZapretUI.spec`), 3) опубликовать релиз с тегом `vX.Y.Z` и ассетом `ZapretUI.exe`.
 
 ## Upstream и благодарности
 
 - [zapret](https://github.com/bol-van/zapret) — сам движок обхода DPI (автор bol-van)
 - [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — **основное ядро-оригинал** разработки (автор Flowseal): стратегии, конфиги и скрипты, на которых основан наш форк [TheSsora/zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube)
 
-Проект GATE использует ядро из форка; вся разработка ядра принадлежит его оригинальным авторам.
+Проект Zapret UI использует ядро из форка; вся разработка ядра принадлежит его оригинальным авторам.
 
 ## Как это работает
 
-При первом запуске GATE скачивает `gate-core.zip` из последнего релиза [форка zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) и распаковывает его в `%LOCALAPPDATA%\GATE\core`. Далее GATE читает bat-стратегии, извлекает аргументы запуска `winws2.exe`, подставляет текущие настройки (Game Filter, YouTube WS) и запускает процесс напрямую — по той же логике, что и оригинальный `service.bat`, но без установки службы. Роль «службы» выполняет сам GATE в автозагрузке: он стартует с Windows и автоматически возобновляет последнюю использованную стратегию.
+При первом запуске Zapret UI скачивает `gate-core.zip` из последнего релиза [форка zapret-discord-youtube](https://github.com/TheSsora/zapret-discord-youtube) и распаковывает его в `%LOCALAPPDATA%\ZapretUI\core`. Далее приложение читает bat-стратегии, извлекает аргументы запуска `winws2.exe`, подставляет текущие настройки (Game Filter, YouTube WS) и запускает процесс напрямую — по той же логике, что и оригинальный `service.bat`, но без установки службы. Роль «службы» выполняет само приложение в автозагрузке: оно стартует с Windows и автоматически возобновляет последнюю использованную стратегию.
