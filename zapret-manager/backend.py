@@ -1398,7 +1398,7 @@ def check_updates() -> dict:
 
 APP_REPO = "TheSsora/GATE"
 # Bump together with every release. Used as the "local" version.
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 
 
 def is_frozen() -> bool:
@@ -1532,8 +1532,20 @@ def apply_app_update(new_exe: str) -> dict:
 
 
 def restart_app() -> None:
-    """Launch the (updated) executable and quit the current instance."""
-    subprocess.Popen([sys.executable])
+    """Launch the (updated) executable and quit the current instance.
+
+    PYINSTALLER_RESET_ENVIRONMENT=1 forces the new instance to start as a
+    fresh top-level onefile process. Without it, the new GATE.exe inherits
+    this process' internal _PYI_* runtime environment (stale temp dir with
+    the old launcher's PID baked into its name). Since GATE runs elevated,
+    PyInstaller then enforces its onefile parent-process security check
+    and fails with "Security validation failure: invalid originating
+    onefile parent process (PID not found!)" because the old launcher is
+    already gone. See bootloader/src/pyi_main.c + pyi_security.c upstream.
+    """
+    env = dict(os.environ)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    subprocess.Popen([sys.executable], env=env)
     os._exit(0)
 
 
