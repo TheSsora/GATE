@@ -592,10 +592,17 @@ def _autostart_command() -> str:
     return f'"{exe}" "{script}"'
 
 
+# All schtasks invocations must hide their console window: some of them
+# run from the 5-second status poll, and a flashing console steals focus
+# from other apps every tick.
+_NOCW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def _task_exists() -> bool:
     try:
         r = subprocess.run(["schtasks", "/Query", "/TN", _TASK_NAME],
-                           capture_output=True)
+                           capture_output=True,
+                           creationflags=_NOCW)
         return r.returncode == 0
     except OSError:
         return False
@@ -641,13 +648,14 @@ def set_autostart(enabled: bool) -> None:
         escaped = _autostart_command().replace('"', '\\"')
         cmd = (f'schtasks /Create /F /TN "{_TASK_NAME}" '
                f'/TR "{escaped}" /SC ONLOGON /RL HIGHEST')
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                           creationflags=_NOCW)
         if r.returncode != 0:
             detail = (r.stdout or r.stderr or "").strip()
             raise OSError(detail or f"schtasks exited with {r.returncode}")
     else:
         subprocess.run(["schtasks", "/Delete", "/F", "/TN", _TASK_NAME],
-                       capture_output=True)
+                       capture_output=True, creationflags=_NOCW)
 
 
 # ---------------------------------------------------------------------------
@@ -1398,7 +1406,7 @@ def check_updates() -> dict:
 
 APP_REPO = "TheSsora/GATE"
 # Bump together with every release. Used as the "local" version.
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 
 
 def is_frozen() -> bool:
